@@ -357,6 +357,7 @@ fun Ring(
             val topLeft = Offset(inset, inset)
             drawArc(track, 0f, 360f, false, topLeft, arcSize, style = Stroke(sw))
             val p = progress.coerceIn(0f, 1f)
+            // Always fills clockwise from 12 o'clock.
             if (p > 0f) drawArc(color, -90f, 360f * p, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {

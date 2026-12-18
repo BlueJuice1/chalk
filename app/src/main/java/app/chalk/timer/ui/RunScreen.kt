@@ -75,7 +75,11 @@ private data class View(
     val canFinish: Boolean,
     val isPrep: Boolean,
     val segments: Pair<Int, Int>?, // (done, total) for EMOM/Tabata bars
-)
+    val countsDown: Boolean = true,
+) {
+    /** How full the ring / bar is: time used, so it always fills clockwise / left to right. */
+    val fill get() = if (countsDown) 1f - progress else progress
+}
 
 private fun ceilSec(ms: Long) = ((ms + 999) / 1000).toInt()
 
@@ -109,7 +113,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
         is ForTimeBlock -> {
             val info = if (dur != null) "${fmt(ceilSec(rem))} to cap" else "Tap Finish when done"
             val p = if (dur != null) frac else (el % 60_000L) / 60_000f
-            View(fmtMs(el), top, if (b.capSec != null) "CAP ${fmt(b.capSec)}" else "FOR TIME", info, p, color, bg, track, true, false, null)
+            View(fmtMs(el), top, if (b.capSec != null) "CAP ${fmt(b.capSec)}" else "FOR TIME", info, p, color, bg, track, true, false, null, countsDown = false)
         }
         is AmrapBlock -> {
             View(fmt(ceilSec(rem)), top, "REMAINING", "of ${fmt(b.capSec)}", 1f - frac, color, bg, track, false, false, null)
@@ -233,15 +237,15 @@ fun RunScreen(
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(v.bg).systemBarsPadding()
-            .clickable(remember { MutableInteractionSource() }, null, enabled = v.isPrep) { skipPrep() },
+            .clickable(remember { MutableInteractionSource() }, null) { if (v.isPrep) skipPrep() else pause() },
     ) {
         val wide = maxWidth > maxHeight
         HideBarsWhen(wide)
         val toggleSound = { muted = !muted; player.muted = muted }
         if (wide) {
-            WideLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::finishBlock, workout.isMix)
+            WideLayout(v, muted, ::pause, toggleSound, ::finishBlock, workout.isMix)
         } else {
-            TallLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::finishBlock, workout.isMix, engine)
+            TallLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::finishBlock, workout.isMix)
         }
     }
 }
@@ -274,14 +278,14 @@ private fun TopRow(v: View, muted: Boolean, onClose: () -> Unit, onSound: () -> 
 private fun TallLayout(
     v: View, w: Dp, h: Dp, muted: Boolean,
     onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
-    isMix: Boolean, engine: TimerEngine,
+    isMix: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         TopRow(v, muted, onPause, onSound, chip)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val ring = minOf(w - 40.dp, h * 0.52f)
-            Ring(v.progress, v.color, v.track, ring, stroke = 12.dp) {
+            Ring(v.fill, v.color, v.track, ring, stroke = 12.dp) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     T(v.caption, 18.sp, FontWeight.SemiBold, v.color, spacing = 1.5.sp, maxLines = 1)
                     Digits(v.digits, fitSize(v.digits, ring * 0.78f, if (v.isPrep) 140f else 96f))
@@ -295,60 +299,53 @@ private fun TallLayout(
                 Spacer(Modifier.height(20.dp))
             }
         }
-        if (v.isPrep) {
-            T("Tap anywhere to skip", 14.sp, color = C.Faint)
-            Spacer(Modifier.height(24.dp))
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircleButton(Icons.Pause, "Pause", onPause, bg = chip, size = 72.dp, iconSize = 26.dp)
-                if (v.canFinish) {
-                    SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.weight(1f), height = 72.dp, bg = chip)
-                }
-            }
+        if (v.canFinish && !v.isPrep) {
+            SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 72.dp, bg = chip)
+            Spacer(Modifier.height(12.dp))
         }
+        T(if (v.isPrep) "Tap anywhere to skip" else "Tap anywhere to pause", 14.sp, color = C.Faint)
+        Spacer(Modifier.height(8.dp))
     }
 }
 
+/** Sideways: like a gym wall clock. Digits fill the screen; everything else is a thin line top and bottom. */
 @Composable
 private fun WideLayout(
-    v: View, w: Dp, h: Dp, muted: Boolean,
+    v: View, muted: Boolean,
     onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit, isMix: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
-    Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
-        Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CircleButton(Icons.Close, "Pause", onPause, bg = chip, size = 44.dp, iconSize = 18.dp)
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 T(v.top, 22.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
                 T("   " + v.caption, 22.sp, FontWeight.SemiBold, v.color, spacing = 1.sp, maxLines = 1)
             }
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Digits(v.digits, fitSize(v.digits, w - 180.dp, h.value * 0.46f))
-            }
-            T(v.info, 34.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
-            Spacer(Modifier.height(10.dp))
-            val seg = v.segments
-            if (seg != null && seg.second in 2..40) {
-                SegmentBar(seg.second, seg.first, v.color, if (v.bg == C.TabataBg) C.TabataChip else C.Chip, C.Text)
-            } else {
-                ProgressBar(v.progress, v.color, v.track)
-            }
+            CircleButton(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound on" else "Mute", onSound, bg = chip, size = 44.dp, iconSize = 18.dp)
         }
-        Spacer(Modifier.width(20.dp))
-        Column(
-            Modifier.fillMaxHeight().width(112.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CircleButton(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound on" else "Mute", onSound, bg = chip)
-                CircleButton(Icons.Pause, "Pause", onPause, bg = chip)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            // As big as fits: limited by width, or by the height left between the top and bottom lines.
+            val byHeight = maxHeight.value / 1.08f
+            Digits(v.digits, fitSize(v.digits, maxWidth, byHeight), weight = FontWeight.Normal)
+        }
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            T(v.info, 22.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
+            Spacer(Modifier.width(18.dp))
+            Box(Modifier.weight(1f)) {
+                val seg = v.segments
+                if (seg != null && seg.second in 2..40) {
+                    SegmentBar(seg.second, seg.first, v.color, if (v.bg == C.TabataBg) C.TabataChip else C.Chip, C.Text)
+                } else {
+                    ProgressBar(v.fill, v.color, v.track)
+                }
             }
-            if (v.canFinish) SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 52.dp, bg = chip)
-            if (v.isPrep) T("Tap to skip", 13.sp, color = C.Faint)
+            Spacer(Modifier.width(18.dp))
+            if (v.canFinish && !v.isPrep) {
+                SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 44.dp, bg = chip)
+            } else {
+                T(if (v.isPrep) "Tap to skip" else "Tap to pause", 14.sp, color = C.Faint, maxLines = 1)
+            }
         }
     }
 }
@@ -385,13 +382,14 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinis
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
+        HideBarsWhen(maxWidth > maxHeight)
         if (maxWidth > maxHeight) {
             Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Info() }
                 Spacer(Modifier.width(24.dp))
                 Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton("Resume", v.color, onResume)
-                    SecondaryButton("Finish & save", onFinish, Modifier.fillMaxWidth(), height = 52.dp)
+                    SecondaryButton("Finish", onFinish, Modifier.fillMaxWidth(), height = 52.dp)
                     SecondaryButton(discardLabel, discard, Modifier.fillMaxWidth(), height = 52.dp, color = C.Danger)
                 }
             }
@@ -405,7 +403,7 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinis
                 PrimaryButton("Resume", v.color, onResume)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("Finish & save", onFinish, Modifier.weight(1f), height = 52.dp)
+                    SecondaryButton("Finish", onFinish, Modifier.weight(1f), height = 52.dp)
                     SecondaryButton(discardLabel, discard, Modifier.weight(1f), height = 52.dp, color = C.Danger)
                 }
             }
