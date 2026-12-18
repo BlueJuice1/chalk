@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,17 +67,61 @@ private fun SetupFrame(
     }
 }
 
+/** Seconds step for every time setting (minutes step by 1). Hold a button to repeat. */
+private const val SEC_STEP = 5
+
+private fun Int.addTime(delta: Int, min: Int, max: Int) = (this + delta).coerceIn(min, max)
+
+/** Big time setting (T1): the time, then separate minute and second − / + buttons. */
 @Composable
-private fun BigCard(label: String, value: String, what: String, onMinus: () -> Unit, onPlus: () -> Unit, sub: String? = null) {
+private fun TimeCard(
+    label: String, sec: Int, min: Int, max: Int, onChange: (Int) -> Unit,
+    sub: String? = null, zeroText: String? = null,
+) {
     CardBox(Modifier.fillMaxWidth(), radius = 20.dp) {
         Column(
             Modifier.fillMaxWidth().padding(vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Label(label)
-            BigStepper(value, onMinus, onPlus, what, valueSize = 58.sp)
+            T(if (sec == 0 && zeroText != null) zeroText else fmt(sec), 64.sp, FontWeight.Normal, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                TimeButtons("Min", label, 60, sec, min, max, onChange, 52.dp)
+                TimeButtons("Sec", label, SEC_STEP, sec, min, max, onChange, 52.dp)
+            }
             if (sub != null) T(sub, 14.sp, color = C.Muted)
+        }
+    }
+}
+
+@Composable
+private fun TimeButtons(unit: String, label: String, step: Int, sec: Int, min: Int, max: Int, onChange: (Int) -> Unit, size: androidx.compose.ui.unit.Dp) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        T(unit.uppercase(), 11.sp, FontWeight.SemiBold, C.Faint, spacing = 1.5.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlyphButton("−", "Less $label, $unit", { onChange(sec.addTime(-step, min, max)) }, size)
+            GlyphButton("+", "More $label, $unit", { onChange(sec.addTime(step, min, max)) }, size)
+        }
+    }
+}
+
+/** Compact time row for lists (Tabata, Mix blocks): label and time, then min / sec buttons beneath. */
+@Composable
+private fun SmallTimeStepper(
+    label: String, sec: Int, min: Int, max: Int, onChange: (Int) -> Unit,
+    dot: Color? = null, zeroText: String? = null,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (dot != null) Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(dot))
+            T(label, 16.sp, FontWeight.Medium, modifier = Modifier.weight(1f))
+            T(if (sec == 0 && zeroText != null) zeroText else fmt(sec), 22.sp, FontWeight.Medium, maxLines = 1)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TimeButtons("Min", label, 60, sec, min, max, onChange, 40.dp)
+            Spacer(Modifier.width(20.dp))
+            TimeButtons("Sec", label, SEC_STEP, sec, min, max, onChange, 40.dp)
         }
     }
 }
@@ -94,11 +139,10 @@ fun SetupForTime(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
         store.saveBlock(b); onStart(Workout(listOf(b), false))
     }) {
         val cap = b.capSec ?: 0
-        BigCard(
-            "Time cap", if (cap == 0) "None" else fmt(cap), "time cap",
-            { b = b.copy(capSec = cap.stepped(-60, 0, 180 * 60).takeIf { it > 0 }) },
-            { b = b.copy(capSec = cap.stepped(60, 0, 180 * 60)) },
+        TimeCard(
+            "Time cap", cap, 0, 180 * 60, { b = b.copy(capSec = it.takeIf { s -> s > 0 }) },
             sub = if (cap == 0) "Clock runs until you tap Finish" else "Clock stops at the cap",
+            zeroText = "None",
         )
     }
 }
@@ -111,11 +155,9 @@ fun SetupAmrap(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
     SetupFrame(Mode.AMRAP, onBack, {
         store.saveBlock(b); onStart(Workout(listOf(b), false))
     }) {
-        BigCard(
-            "Time", fmt(b.capSec), "time",
-            { b = b.copy(capSec = b.capSec.stepped(-60, 60, 180 * 60)) },
-            { b = b.copy(capSec = b.capSec.stepped(60, 60, 180 * 60)) },
-            sub = "Count your rounds with the + Round button",
+        TimeCard(
+            "Time", b.capSec, SEC_STEP, 180 * 60, { b = b.copy(capSec = it) },
+            sub = "Tap +1 round as you finish each one",
         )
     }
 }
@@ -128,11 +170,7 @@ fun SetupEmom(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
     SetupFrame(Mode.EMOM, onBack, {
         store.saveBlock(b); onStart(Workout(listOf(b), false))
     }) {
-        BigCard(
-            "Every", fmt(b.everySec), "interval",
-            { b = b.copy(everySec = b.everySec.stepped(-15, 15, 10 * 60)) },
-            { b = b.copy(everySec = b.everySec.stepped(15, 15, 10 * 60)) },
-        )
+        TimeCard("Every", b.everySec, SEC_STEP, 10 * 60, { b = b.copy(everySec = it) })
         CardBox(Modifier.fillMaxWidth()) {
             SmallStepper(
                 "Rounds", "${b.rounds}",
@@ -168,16 +206,16 @@ fun SetupTabata(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
 @Composable
 private fun TabataFields(b: TabataBlock, set: (TabataBlock) -> Unit) {
     CardBox(Modifier.fillMaxWidth()) {
-        SmallStepper("Work", fmt(b.workSec), { set(b.copy(workSec = b.workSec.stepped(-5, 5, 600))) }, { set(b.copy(workSec = b.workSec.stepped(5, 5, 600))) }, dot = C.Tabata)
+        SmallTimeStepper("Work", b.workSec, SEC_STEP, 600, { set(b.copy(workSec = it)) }, dot = C.Tabata)
         Divider()
-        SmallStepper("Rest", fmt(b.restSec), { set(b.copy(restSec = b.restSec.stepped(-5, 0, 600))) }, { set(b.copy(restSec = b.restSec.stepped(5, 0, 600))) }, dot = C.Rest)
+        SmallTimeStepper("Rest", b.restSec, 0, 600, { set(b.copy(restSec = it)) }, dot = C.Rest)
         Divider()
         SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         Divider()
         SmallStepper("Sets", "${b.sets}", { set(b.copy(sets = b.sets.stepped(-1, 1, 20))) }, { set(b.copy(sets = b.sets.stepped(1, 1, 20))) })
         if (b.sets > 1) {
             Divider()
-            SmallStepper("Rest between sets", fmt(b.setRestSec), { set(b.copy(setRestSec = b.setRestSec.stepped(-15, 0, 600))) }, { set(b.copy(setRestSec = b.setRestSec.stepped(15, 0, 600))) })
+            SmallTimeStepper("Rest between sets", b.setRestSec, 0, 600, { set(b.copy(setRestSec = it)) })
         }
     }
 }
@@ -253,26 +291,24 @@ private fun BlockEditor(b: Block, set: (Block) -> Unit) {
     when (b) {
         is ForTimeBlock -> {
             val cap = b.capSec ?: 0
-            SmallStepper("Time cap", if (cap == 0) "None" else fmt(cap),
-                { set(b.copy(capSec = cap.stepped(-60, 0, 180 * 60).takeIf { it > 0 })) },
-                { set(b.copy(capSec = cap.stepped(60, 0, 180 * 60))) })
+            SmallTimeStepper("Time cap", cap, 0, 180 * 60, { set(b.copy(capSec = it.takeIf { s -> s > 0 })) }, zeroText = "None")
         }
-        is AmrapBlock -> SmallStepper("Time", fmt(b.capSec), { set(b.copy(capSec = b.capSec.stepped(-60, 60, 180 * 60))) }, { set(b.copy(capSec = b.capSec.stepped(60, 60, 180 * 60))) })
+        is AmrapBlock -> SmallTimeStepper("Time", b.capSec, SEC_STEP, 180 * 60, { set(b.copy(capSec = it)) })
         is EmomBlock -> {
-            SmallStepper("Every", fmt(b.everySec), { set(b.copy(everySec = b.everySec.stepped(-15, 15, 600))) }, { set(b.copy(everySec = b.everySec.stepped(15, 15, 600))) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
         is TabataBlock -> Box(Modifier.background(C.Card)) { Column { TabataFieldsInline(b) { set(it) } } }
-        is RestBlock -> SmallStepper("Rest", fmt(b.sec), { set(b.copy(sec = b.sec.stepped(-15, 15, 30 * 60))) }, { set(b.copy(sec = b.sec.stepped(15, 15, 30 * 60))) })
+        is RestBlock -> SmallTimeStepper("Rest", b.sec, SEC_STEP, 30 * 60, { set(b.copy(sec = it)) })
     }
 }
 
 @Composable
 private fun TabataFieldsInline(b: TabataBlock, set: (TabataBlock) -> Unit) {
-    SmallStepper("Work", fmt(b.workSec), { set(b.copy(workSec = b.workSec.stepped(-5, 5, 600))) }, { set(b.copy(workSec = b.workSec.stepped(5, 5, 600))) }, dot = C.Tabata)
+    SmallTimeStepper("Work", b.workSec, SEC_STEP, 600, { set(b.copy(workSec = it)) }, dot = C.Tabata)
     Divider()
-    SmallStepper("Rest", fmt(b.restSec), { set(b.copy(restSec = b.restSec.stepped(-5, 0, 600))) }, { set(b.copy(restSec = b.restSec.stepped(5, 0, 600))) }, dot = C.Rest)
+    SmallTimeStepper("Rest", b.restSec, 0, 600, { set(b.copy(restSec = it)) }, dot = C.Rest)
     Divider()
     SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
 }

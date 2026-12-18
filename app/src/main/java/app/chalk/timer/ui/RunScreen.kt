@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -61,6 +62,23 @@ import app.chalk.timer.model.TabataBlock
 import app.chalk.timer.model.Workout
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.fmtMs
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 /** What the big clock and its labels show right now. */
@@ -77,6 +95,7 @@ private data class View(
     val isPrep: Boolean,
     val segments: Pair<Int, Int>?, // (done, total) for EMOM/Tabata bars
     val countsDown: Boolean = true,
+    val rounds: Int? = null, // AMRAP: rounds counted so far (shows the +1 round button)
 ) {
     /** How full the ring / bar is: time used, so it always fills clockwise / left to right. */
     val fill get() = if (countsDown) 1f - progress else progress
@@ -117,7 +136,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             View(fmtMs(el), top, if (b.capSec != null) "CAP ${fmt(b.capSec)}" else "FOR TIME", info, p, color, bg, track, true, false, null, countsDown = false)
         }
         is AmrapBlock -> {
-            View(fmt(ceilSec(rem)), top, "REMAINING", "", 1f - frac, color, bg, track, false, false, null)
+            View(fmt(ceilSec(rem)), top, "REMAINING", "", 1f - frac, color, bg, track, false, false, null, rounds = e.lapCount(seg.blockIndex))
         }
         is EmomBlock -> View(
             fmt(ceilSec(rem)), top, "EVERY ${fmt(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
@@ -225,6 +244,8 @@ fun RunScreen(
     val v = viewFor(engine, t)
 
     fun pause() { engine.pause(SystemClock.elapsedRealtime()); paused = true }
+    fun addRound() { engine.lap(SystemClock.elapsedRealtime()); now = SystemClock.elapsedRealtime() }
+    fun undoRound() { engine.undoLap(); now = SystemClock.elapsedRealtime() }
     fun finishBlock() { player.handle(engine.endSegment(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
 
     if (paused) {
@@ -237,18 +258,17 @@ fun RunScreen(
     }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(v.bg).systemBarsPadding()
-            // Tap anywhere pauses. During get-ready taps do nothing (no accidental skips); X leaves.
-            .clickable(remember { MutableInteractionSource() }, null, enabled = !v.isPrep) { pause() },
+        Modifier.fillMaxSize().background(v.bg).systemBarsPadding(),
+            // Slide to pause (no tap-anywhere, so a stray tap never pauses). During get-ready, X leaves.
     ) {
         val wide = maxWidth > maxHeight
         HideBarsWhen(wide)
         val toggleSound = { muted = !muted; player.muted = muted }
         val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
         if (wide) {
-            WideLayout(v, muted, close, toggleSound, ::finishBlock, workout.isMix)
+            WideLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, workout.isMix)
         } else {
-            TallLayout(v, maxWidth, maxHeight, muted, close, toggleSound, ::finishBlock, workout.isMix)
+            TallLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, workout.isMix)
         }
     }
 }
@@ -279,15 +299,16 @@ private fun TopRow(v: View, muted: Boolean, onClose: () -> Unit, onSound: () -> 
 
 @Composable
 private fun TallLayout(
-    v: View, w: Dp, h: Dp, muted: Boolean,
-    onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
+    v: View, muted: Boolean,
+    onClose: () -> Unit, onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
+    onRound: () -> Unit, onUndoRound: () -> Unit,
     isMix: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        TopRow(v, muted, onPause, onSound, chip)
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val ring = minOf(w - 40.dp, h * 0.52f)
+        TopRow(v, muted, onClose, onSound, chip)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val ring = minOf(maxWidth, maxHeight - 8.dp)
             Ring(v.fill, v.color, v.track, ring, stroke = 12.dp) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     T(v.caption, 18.sp, FontWeight.SemiBold, v.color, spacing = 1.5.sp, maxLines = 1)
@@ -296,18 +317,35 @@ private fun TallLayout(
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
         v.segments?.let { (doneN, total) ->
             if (total in 2..40) {
                 SegmentBar(total, doneN, v.color, if (v.bg == C.TabataBg) C.TabataChip else C.Chip, C.Text)
                 Spacer(Modifier.height(20.dp))
             }
         }
-        if (v.canFinish && !v.isPrep) {
-            SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 72.dp, bg = chip)
+        if (v.isPrep) {
+            T("Tap ✕ to go back", 14.sp, color = C.Faint)
+            Spacer(Modifier.height(8.dp))
+            return@Column
+        }
+        v.rounds?.let { n ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    T("$n", 40.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
+                    T("ROUNDS", 11.sp, FontWeight.SemiBold, C.Muted, spacing = 1.5.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                RoundButton(v.color, onRound, onUndoRound, Modifier.weight(1f).height(76.dp), "+1 round")
+            }
+            T("Hold to undo", 12.sp, color = C.Faint, modifier = Modifier.padding(top = 6.dp))
+            Spacer(Modifier.height(14.dp))
+        }
+        if (v.canFinish) {
+            SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 64.dp, bg = chip)
             Spacer(Modifier.height(12.dp))
         }
-        T(if (v.isPrep) "Tap ✕ to go back" else "Tap anywhere to pause", 14.sp, color = C.Faint)
-        Spacer(Modifier.height(8.dp))
+        SlideToPause(onPause, chip, Modifier.fillMaxWidth(), height = 60.dp)
     }
 }
 
@@ -315,28 +353,41 @@ private fun TallLayout(
 @Composable
 private fun WideLayout(
     v: View, muted: Boolean,
-    onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit, isMix: Boolean,
+    onClose: () -> Unit, onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
+    onRound: () -> Unit, onUndoRound: () -> Unit, isMix: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircleButton(Icons.Close, "Pause", onPause, bg = chip, size = 44.dp, iconSize = 18.dp)
+            CircleButton(Icons.Close, if (v.isPrep) "Back" else "Pause", onClose, bg = chip, size = 44.dp, iconSize = 18.dp)
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 T(v.top, 22.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
                 T("   " + v.caption, 22.sp, FontWeight.SemiBold, v.color, spacing = 1.sp, maxLines = 1)
             }
             CircleButton(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound on" else "Mute", onSound, bg = chip, size = 44.dp, iconSize = 18.dp)
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // As big as fits: limited by width, or by the height left between the top and bottom lines.
-            val byHeight = maxHeight.value / 1.08f
-            val size = fitSize(v.digits, maxWidth, byHeight)
-            // Poppins puts digits low in their line box; lift by ~0.14 em so the numbers sit dead centre.
-            Box(Modifier.offset(y = (-0.14f * size.value).dp)) {
-                Digits(v.digits, size, weight = FontWeight.Normal)
+        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                // As big as fits: limited by width, or by the height left between the top and bottom lines.
+                val byHeight = maxHeight.value / 1.08f
+                val size = fitSize(v.digits, maxWidth, byHeight)
+                // Poppins puts digits low in their line box; lift by ~0.14 em so the numbers sit dead centre.
+                Box(Modifier.offset(y = (-0.14f * size.value).dp)) {
+                    Digits(v.digits, size, weight = FontWeight.Normal)
+                }
+            }
+            if (!v.isPrep) v.rounds?.let { n ->
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.width(150.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    T("$n", 52.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
+                    T("ROUNDS", 11.sp, FontWeight.SemiBold, C.Muted, spacing = 1.5.sp)
+                    Spacer(Modifier.height(10.dp))
+                    RoundButton(v.color, onRound, onUndoRound, Modifier.fillMaxWidth().height(110.dp), "+1")
+                    T("Hold to undo", 11.sp, color = C.Faint, modifier = Modifier.padding(top = 4.dp))
+                }
             }
         }
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             if (v.info.isNotBlank()) {
                 T(v.info, 22.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
                 Spacer(Modifier.width(18.dp))
@@ -350,12 +401,70 @@ private fun WideLayout(
                 }
             }
             Spacer(Modifier.width(18.dp))
-            if (v.canFinish && !v.isPrep) {
-                SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 44.dp, bg = chip)
+            if (v.isPrep) {
+                T("Tap ✕ to go back", 14.sp, color = C.Faint, maxLines = 1)
             } else {
-                T(if (v.isPrep) "Tap ✕ to go back" else "Tap to pause", 14.sp, color = C.Faint, maxLines = 1)
+                if (v.canFinish) {
+                    SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 48.dp, bg = chip)
+                    Spacer(Modifier.width(12.dp))
+                }
+                SlideToPause(onPause, chip, Modifier.width(260.dp), height = 48.dp)
             }
         }
+    }
+}
+
+/** Tap to count a round; press and hold to take one off. A short buzz confirms either. */
+@Composable
+private fun RoundButton(color: Color, onRound: () -> Unit, onUndo: () -> Unit, modifier: Modifier, label: String) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Box(
+        modifier.clip(RoundedCornerShape(20.dp)).background(color)
+            .semantics { role = Role.Button; contentDescription = "Add a round. Hold to undo." }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onRound() },
+                    onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onUndo() },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) { T(label, 24.sp, FontWeight.Bold, C.Bg, maxLines = 1) }
+}
+
+/** Drag the knob all the way right to pause. A short or accidental drag springs back. */
+@Composable
+private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, height: Dp) {
+    val scope = rememberCoroutineScope()
+    val x = remember { Animatable(0f) }
+    var widthPx by remember { mutableStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val knobPx = with(density) { (height - 8.dp).toPx() }
+    val maxX = (widthPx - knobPx - with(density) { 8.dp.toPx() }).coerceAtLeast(1f)
+    Box(
+        modifier.height(height).clip(RoundedCornerShape(50)).background(track)
+            .onSizeChanged { widthPx = it.width }
+            .semantics { contentDescription = "Slide to pause"; role = Role.Button; onClick { onPause(); true } },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        T("SLIDE TO PAUSE", 13.sp, FontWeight.SemiBold, C.Muted, Modifier.fillMaxWidth().padding(start = height), align = TextAlign.Center, spacing = 1.5.sp, maxLines = 1)
+        Box(
+            Modifier.padding(4.dp).offset { IntOffset(x.value.roundToInt(), 0) }.size(height - 8.dp)
+                .clip(CircleShape).background(C.Text)
+                .pointerInput(maxX) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                if (x.value > maxX * 0.85f) { x.snapTo(0f); onPause() } else x.animateTo(0f)
+                            }
+                        },
+                        onDragCancel = { scope.launch { x.animateTo(0f) } },
+                    ) { change, dx ->
+                        change.consume()
+                        scope.launch { x.snapTo((x.value + dx).coerceIn(0f, maxX)) }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Pause, null, tint = C.Bg, modifier = Modifier.size(18.dp)) }
     }
 }
 
@@ -427,7 +536,11 @@ private fun resultOf(e: TimerEngine): Result {
             val capped = b.capSec != null && d >= b.capSec * 1000L
             Result(if (capped) "Capped" else fmtMs(d), if (capped) "Time cap ${fmt(b.capSec!!)}" else "Your time")
         }
-        is AmrapBlock -> Result(fmtMs(e.blockDurationMs(0) ?: total), "AMRAP")
+        is AmrapBlock -> {
+            val n = e.lapCount(0)
+            if (n > 0) Result("$n", if (n == 1) "round · ${fmt(b.capSec)}" else "rounds · ${fmt(b.capSec)}")
+            else Result(fmtMs(e.blockDurationMs(0) ?: total), "AMRAP")
+        }
         is EmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}")
         is TabataBlock -> Result("${e.completedWork(0)}/${b.rounds * b.sets}", "rounds · ${fmtMs(total)}")
         is RestBlock -> Result(fmtMs(total), "")
