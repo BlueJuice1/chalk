@@ -42,8 +42,21 @@ data class RestBlock(val sec: Int) : Block {
     override val mode get() = Mode.REST
 }
 
+/**
+ * A workout. Mix: any blocks in any order. Otherwise one timer type, possibly repeated
+ * ("2 × AMRAP") with optional rests between, e.g. [AMRAP, Rest, AMRAP].
+ */
 data class Workout(val blocks: List<Block>, val isMix: Boolean) {
     val mode: Mode get() = if (isMix) Mode.MIX else blocks.first().mode
+
+    /** The timers themselves, without the rests between them. */
+    val workBlocks: List<Block> get() = blocks.filter { it !is RestBlock }
+
+    /** Several of the same timer (not a Mix). */
+    val isRepeat: Boolean get() = !isMix && workBlocks.size > 1
+
+    /** 1-based number of the block at [blockIndex] among the timers (rests not counted). */
+    fun workNumber(blockIndex: Int): Int = blocks.take(blockIndex + 1).count { it !is RestBlock }
 
     /** Total planned length in seconds, or null if open-ended (For Time with no cap). */
     val totalSec: Int?
@@ -57,6 +70,8 @@ data class Workout(val blocks: List<Block>, val isMix: Boolean) {
     val header: String
         get() = if (isMix) {
             "MIX · " + (totalSec?.let { fmt(it) } ?: "${blocks.size} blocks")
+        } else if (isRepeat) {
+            "${workBlocks.size} × ${mode.tag}" + (totalSec?.let { " · " + fmt(it) } ?: "")
         } else {
             val b = blocks.first()
             b.mode.tag + " · " + b.headerDetail()

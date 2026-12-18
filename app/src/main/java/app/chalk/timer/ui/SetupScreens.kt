@@ -46,24 +46,25 @@ import app.chalk.timer.model.totalSec
 
 private fun Int.stepped(delta: Int, min: Int, max: Int) = (this + delta).coerceIn(min, max)
 
-/** Shared frame: title bar, scrolling body, Start button pinned to the bottom. */
+/** Shared frame: title bar, scrolling body, Ready button pinned to the bottom (it opens the timer; you start it there). */
 @Composable
 private fun SetupFrame(
     mode: Mode,
     onBack: () -> Unit,
     onStart: () -> Unit,
     startEnabled: Boolean = true,
+    title: String = mode.title,
     body: @Composable ColumnScope.() -> Unit,
 ) {
     Screen {
-        TopBar(mode.title, mode.color(), onBack)
+        TopBar(title, mode.color(), onBack)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = body,
         )
         Spacer(Modifier.height(12.dp))
-        PrimaryButton("Start", if (startEnabled) mode.color() else C.Chip, { if (startEnabled) onStart() })
+        PrimaryButton("Ready", if (startEnabled) mode.color() else C.Chip, { if (startEnabled) onStart() }, icon = null)
     }
 }
 
@@ -130,17 +131,140 @@ private fun SmallTimeStepper(
 private fun TotalLine(text: String) =
     T(text, 14.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp))
 
+// ---------------- Repeats ("+ Add another AMRAP") ----------------
+
+/** What a timer shows in the numbered list once there are two or more. */
+private fun itemText(b: Block): Pair<String, String> = when (b) {
+    is ForTimeBlock -> (b.capSec?.let { fmt(it) } ?: "No cap") to (if (b.capSec != null) "cap" else "")
+    is AmrapBlock -> fmt(b.capSec) to ""
+    is EmomBlock -> fmt(b.everySec) to "× ${b.rounds} rounds"
+    else -> b.describe() to ""
+}
+
+/**
+ * Setup for For Time, AMRAP and EMOM. One timer shows the normal [single] editor. "+ Add another"
+ * turns it into a numbered list with a rest between each; removing back down to one shows the
+ * normal editor again. Only the first timer is remembered for next time, so extras never pile up.
+ */
+@Composable
+private fun RepeatSetup(
+    store: Store,
+    mode: Mode,
+    first: Block,
+    initial: Workout?,
+    restDefault: Int,
+    onBack: () -> Unit,
+    onStart: (Workout) -> Unit,
+    single: @Composable ColumnScope.(Block, (Block) -> Unit) -> Unit,
+) {
+    // Coming back from the timer (Ready, then back): pick up exactly what was set, extras included.
+    val items = remember { mutableStateListOf<Block>() }
+    val rests = remember { mutableStateListOf<Int>() } // rests[i] comes after items[i]
+    remember {
+        val from = initial?.takeIf { !it.isMix && it.mode == mode }
+        if (from == null) items.add(first) else {
+            var pending = 0
+            for (b in from.blocks) {
+                if (b is RestBlock) pending = b.sec
+                else { if (items.isNotEmpty()) rests.add(pending); pending = 0; items.add(b) }
+            }
+        }
+        true
+    }
+    var open by remember { mutableStateOf<String?>(null) } // "i3" = timer 3 open, "r1" = rest 1 open
+    val color = mode.color()
+
+    fun workout() = Workout(
+        buildList {
+            items.forEachIndexed { i, b ->
+                add(b)
+                rests.getOrNull(i)?.let { r -> if (r > 0) add(RestBlock(r)) }
+            }
+        },
+        false,
+    )
+    fun remove(i: Int) {
+        items.removeAt(i)
+        if (rests.isNotEmpty()) rests.removeAt(if (i == 0) 0 else i - 1)
+        open = null
+    }
+
+    SetupFrame(
+        mode, onBack, { store.saveBlock(items.first()); onStart(workout()) },
+        title = if (items.size > 1) "${items.size} × ${mode.title}" else mode.title,
+    ) {
+        if (items.size == 1) {
+            single(items[0]) { items[0] = it }
+        } else {
+            CardBox(Modifier.fillMaxWidth()) {
+                items.forEachIndexed { i, b ->
+                    if (i > 0) {
+                        Divider()
+                        val key = "r${i - 1}"
+                        val r = rests[i - 1]
+                        Row(
+                            Modifier.fillMaxWidth().tap(RoundedCornerShape(0.dp), "Rest ${fmt(r)}, tap to change") { open = if (open == key) null else key }
+                                .padding(start = 52.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(C.Rest))
+                            T("Rest", 14.sp, color = C.Muted)
+                            T(if (r == 0) "None" else fmt(r), 14.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            T(if (open == key) "Done" else "Change", 13.sp, color = C.Faint)
+                        }
+                        if (open == key) SmallTimeStepper("Rest", r, 0, 30 * 60, { rests[i - 1] = it }, dot = C.Rest, zeroText = "None")
+                        Divider()
+                    }
+                    val key = "i$i"
+                    val (main, sub) = itemText(b)
+                    Row(
+                        Modifier.fillMaxWidth().tap(RoundedCornerShape(0.dp), "${mode.title} ${i + 1}, tap to change") { open = if (open == key) null else key }
+                            .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(color), contentAlignment = Alignment.Center) {
+                            T("${i + 1}", 14.sp, FontWeight.Bold, C.Bg)
+                        }
+                        T(main, 24.sp, FontWeight.Medium, maxLines = 1)
+                        T(sub, 14.sp, color = C.Muted, modifier = Modifier.weight(1f), maxLines = 1)
+                        SmallIcon(Icons.Close, "Remove ${mode.title} ${i + 1}") { remove(i) }
+                    }
+                    if (open == key) {
+                        Divider()
+                        BlockEditor(b) { items[i] = it }
+                    }
+                }
+            }
+            workout().totalSec?.let { TotalLine("Total ${fmt(it)}") }
+        }
+        Row(
+            Modifier.fillMaxWidth().tap(RoundedCornerShape(16.dp), "Add another ${mode.title}") {
+                items.add(items.last()); rests.add(restDefault); open = null
+            }.padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(26.dp).clip(RoundedCornerShape(13.dp)).background(C.Chip),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Plus, null, tint = C.Text, modifier = Modifier.size(16.dp)) }
+            Spacer(Modifier.width(10.dp))
+            T("Add another ${mode.title}", 16.sp, FontWeight.Medium, C.Muted)
+        }
+    }
+}
+
 // ---------------- For Time ----------------
 
 @Composable
-fun SetupForTime(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    var b by remember { mutableStateOf(store.loadForTime()) }
-    SetupFrame(Mode.FOR_TIME, onBack, {
-        store.saveBlock(b); onStart(Workout(listOf(b), false))
-    }) {
+fun SetupForTime(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    RepeatSetup(store, Mode.FOR_TIME, store.loadForTime(), initial, 120, onBack, onStart) { blk, set ->
+        val b = blk as ForTimeBlock
         val cap = b.capSec ?: 0
         TimeCard(
-            "Time cap", cap, 0, 180 * 60, { b = b.copy(capSec = it.takeIf { s -> s > 0 }) },
+            "Time cap", cap, 0, 180 * 60, { set(b.copy(capSec = it.takeIf { s -> s > 0 })) },
             sub = if (cap == 0) "Clock runs until you tap Finish" else "Clock stops at the cap",
             zeroText = "None",
         )
@@ -150,13 +274,11 @@ fun SetupForTime(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
 // ---------------- AMRAP ----------------
 
 @Composable
-fun SetupAmrap(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    var b by remember { mutableStateOf(store.loadAmrap()) }
-    SetupFrame(Mode.AMRAP, onBack, {
-        store.saveBlock(b); onStart(Workout(listOf(b), false))
-    }) {
+fun SetupAmrap(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    RepeatSetup(store, Mode.AMRAP, store.loadAmrap(), initial, 120, onBack, onStart) { blk, set ->
+        val b = blk as AmrapBlock
         TimeCard(
-            "Time", b.capSec, SEC_STEP, 180 * 60, { b = b.copy(capSec = it) },
+            "Time", b.capSec, SEC_STEP, 180 * 60, { set(b.copy(capSec = it)) },
             sub = "Tap +1 round as you finish each one",
         )
     }
@@ -165,17 +287,15 @@ fun SetupAmrap(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
 // ---------------- EMOM ----------------
 
 @Composable
-fun SetupEmom(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    var b by remember { mutableStateOf(store.loadEmom()) }
-    SetupFrame(Mode.EMOM, onBack, {
-        store.saveBlock(b); onStart(Workout(listOf(b), false))
-    }) {
-        TimeCard("Every", b.everySec, SEC_STEP, 10 * 60, { b = b.copy(everySec = it) })
+fun SetupEmom(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    RepeatSetup(store, Mode.EMOM, store.loadEmom(), initial, 60, onBack, onStart) { blk, set ->
+        val b = blk as EmomBlock
+        TimeCard("Every", b.everySec, SEC_STEP, 10 * 60, { set(b.copy(everySec = it)) })
         CardBox(Modifier.fillMaxWidth()) {
             SmallStepper(
                 "Rounds", "${b.rounds}",
-                { b = b.copy(rounds = b.rounds.stepped(-1, 1, 99)) },
-                { b = b.copy(rounds = b.rounds.stepped(1, 1, 99)) },
+                { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) },
+                { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) },
             )
         }
         TotalLine("Total ${fmt(b.everySec * b.rounds)}")
@@ -224,8 +344,9 @@ private fun TabataFields(b: TabataBlock, set: (TabataBlock) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MixBuilder(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    val blocks = remember { mutableStateListOf<Block>() }
+fun MixBuilder(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    // Starts empty, but coming back from the timer keeps the mix you just built.
+    val blocks = remember { mutableStateListOf<Block>().also { l -> initial?.takeIf { it.isMix }?.let { l.addAll(it.blocks) } } }
     var open by remember { mutableStateOf<Int?>(null) }
     val total = Workout(blocks.toList().ifEmpty { listOf(RestBlock(0)) }, true).totalSec
 

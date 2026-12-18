@@ -62,6 +62,7 @@ import app.chalk.timer.model.TabataBlock
 import app.chalk.timer.model.Workout
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.fmtMs
+import app.chalk.timer.model.headerDetail
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -127,7 +128,11 @@ private fun viewFor(e: TimerEngine, now: Long): View {
         else -> C.Bg
     }
     val track = if (tabataLike && !isRest) C.TabataTrack else C.Track
-    val top = if (w.isMix) blockTag + mode.tag else w.header
+    val top = when {
+        w.isMix -> blockTag + mode.tag
+        w.isRepeat -> "${mode.tag} ${w.workNumber(seg.blockIndex)} of ${w.workBlocks.size} · ${b.headerDetail()}"
+        else -> w.header
+    }
 
     return when (b) {
         is ForTimeBlock -> {
@@ -155,7 +160,13 @@ private fun viewFor(e: TimerEngine, now: Long): View {
                 1f - frac, color, bg, track, false, false, Pair(done, seg.rounds),
             )
         }
-        is RestBlock -> View(fmt(ceilSec(rem)), top, "REST", "Next block coming up", 1f - frac, color, bg, track, false, false, null)
+        is RestBlock -> {
+            val next = w.blocks.getOrNull(seg.blockIndex + 1)
+            val (t, info) = if (w.isRepeat && next != null) {
+                "REST" to "Next: ${next.mode.tag} ${w.workNumber(seg.blockIndex + 1)} · ${next.headerDetail()}"
+            } else top to "Next block coming up"
+            View(fmt(ceilSec(rem)), t, "REST", info, 1f - frac, color, bg, track, false, false, null)
+        }
     }
 }
 
@@ -207,6 +218,8 @@ fun RunScreen(
     var paused by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
+    // Ready, not running: the timer waits here until you tap the screen.
+    var started by remember { mutableStateOf(false) }
 
     // Keep the screen awake and allow sideways while a workout is on.
     val activity = LocalContext.current as? Activity
@@ -220,7 +233,8 @@ fun RunScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(started) {
+        if (!started) return@LaunchedEffect
         player.handle(engine.start(SystemClock.elapsedRealtime()), workout)
         while (!engine.finished) {
             delay(40)
@@ -230,13 +244,19 @@ fun RunScreen(
         done = true
     }
 
-    BackHandler(enabled = !done) {
+    BackHandler(enabled = !started) { onExit() }
+    BackHandler(enabled = started && !done) {
         if (engine.current?.phase == Phase.PREP) onCancel()
         else if (!paused) { engine.pause(SystemClock.elapsedRealtime()); paused = true }
     }
 
     if (done) {
         FinishedScreen(engine, onDone = onExit)
+        return
+    }
+
+    if (!started) {
+        WaitingScreen(workout, settings.prepSec, onStart = { started = true }, onBack = onExit)
         return
     }
 
@@ -265,10 +285,12 @@ fun RunScreen(
         HideBarsWhen(wide)
         val toggleSound = { muted = !muted; player.muted = muted }
         val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
+        // Finish ends this timer; if another follows, the button says Next instead.
+        val hasNext = (engine.current?.blockIndex ?: 0) < workout.blocks.lastIndex
         if (wide) {
-            WideLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, workout.isMix)
+            WideLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
         } else {
-            TallLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, workout.isMix)
+            TallLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
         }
     }
 }
@@ -302,7 +324,7 @@ private fun TallLayout(
     v: View, muted: Boolean,
     onClose: () -> Unit, onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
     onRound: () -> Unit, onUndoRound: () -> Unit,
-    isMix: Boolean,
+    hasNext: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -342,7 +364,7 @@ private fun TallLayout(
             Spacer(Modifier.height(14.dp))
         }
         if (v.canFinish) {
-            SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 64.dp, bg = chip)
+            SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 64.dp, bg = chip)
             Spacer(Modifier.height(12.dp))
         }
         SlideToPause(onPause, chip, Modifier.fillMaxWidth(), height = 60.dp)
@@ -354,7 +376,7 @@ private fun TallLayout(
 private fun WideLayout(
     v: View, muted: Boolean,
     onClose: () -> Unit, onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
-    onRound: () -> Unit, onUndoRound: () -> Unit, isMix: Boolean,
+    onRound: () -> Unit, onUndoRound: () -> Unit, hasNext: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -405,7 +427,7 @@ private fun WideLayout(
                 T("Tap ✕ to go back", 14.sp, color = C.Faint, maxLines = 1)
             } else {
                 if (v.canFinish) {
-                    SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 48.dp, bg = chip)
+                    SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 48.dp, bg = chip)
                     Spacer(Modifier.width(12.dp))
                 }
                 SlideToPause(onPause, chip, Modifier.width(260.dp), height = 48.dp)
@@ -465,6 +487,71 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
                 },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Pause, null, tint = C.Bg, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+/**
+ * After Ready: the timer screen, waiting. Prop the phone up, then tap anywhere to start
+ * (the get-ready countdown runs first). Back returns to setup to change anything.
+ */
+@Composable
+private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, onBack: () -> Unit) {
+    val color = workout.mode.color()
+    val time = fmt(workout.totalSec ?: 0)
+    val hint = if (prepSec > 0) "${prepSec} s get-ready countdown first" else "Starts straight away"
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Start", onClick = onStart),
+    ) {
+        val wide = maxWidth > maxHeight
+        HideBarsWhen(wide)
+        if (wide) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircleButton(Icons.Back, "Back to settings", onBack, size = 44.dp, iconSize = 18.dp)
+                    T(workout.header, 22.sp, FontWeight.SemiBold, C.Text, Modifier.weight(1f), align = TextAlign.Center, maxLines = 1)
+                    Spacer(Modifier.width(44.dp))
+                }
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(150.dp).clip(CircleShape).background(C.Card), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Play, null, tint = color, modifier = Modifier.size(70.dp).offset(x = 5.dp))
+                    }
+                    Spacer(Modifier.width(36.dp))
+                    Column {
+                        Digits(time, 120.sp, weight = FontWeight.Normal)
+                        T("Tap anywhere to start", 22.sp, FontWeight.SemiBold, color)
+                        T(hint, 15.sp, color = C.Faint)
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CircleButton(Icons.Back, "Back to settings", onBack)
+                    T(workout.header, 20.sp, FontWeight.SemiBold, C.Text, Modifier.weight(1f).padding(horizontal = 8.dp), align = TextAlign.Center, spacing = 0.5.sp, maxLines = 1)
+                    Spacer(Modifier.width(44.dp))
+                }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val ring = minOf(maxWidth, maxHeight - 8.dp)
+                    Ring(0f, color, C.Track, ring, stroke = 12.dp) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Play, null, tint = color, modifier = Modifier.size(ring * 0.28f).offset(x = ring * 0.02f))
+                            Spacer(Modifier.height(14.dp))
+                            T("Tap to start", 24.sp, FontWeight.SemiBold, C.Text)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                T(hint, 15.sp, color = C.Muted)
+                Spacer(Modifier.height(6.dp))
+                T("‹ to change settings", 14.sp, color = C.Faint)
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 }
 
@@ -547,6 +634,30 @@ private fun resultOf(e: TimerEngine): Result {
     }
 }
 
+/** One line per timer in a "2 × AMRAP" style workout: (setting, result). */
+private fun repeatLines(e: TimerEngine): List<Pair<String, String>> {
+    val w = e.workout
+    return w.blocks.mapIndexedNotNull { i, b ->
+        when (b) {
+            is AmrapBlock -> {
+                val n = e.lapCount(i)
+                fmt(b.capSec) to if (n == 1) "1 round" else "$n rounds"
+            }
+            is ForTimeBlock -> {
+                val d = e.blockDurationMs(i)
+                val capped = b.capSec != null && d != null && d >= b.capSec * 1000L
+                (b.capSec?.let { "cap ${fmt(it)}" } ?: "no cap") to when {
+                    d == null -> "—"
+                    capped -> "Capped"
+                    else -> fmtMs(d)
+                }
+            }
+            is EmomBlock -> "${fmt(b.everySec)} × ${b.rounds}" to "${e.completedWork(i)}/${b.rounds} rounds"
+            else -> null
+        }
+    }
+}
+
 private fun TimerEngine.blockTotal(): Long =
     workout.blocks.indices.sumOf { blockDurationMs(it) ?: 0L }
 
@@ -563,8 +674,31 @@ private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit) {
             T(e.workout.header, 16.sp, FontWeight.SemiBold, color, spacing = 1.sp)
             Spacer(Modifier.height(16.dp))
             T("DONE", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
-            Digits(r.big, fitSize(r.big, 320.dp, 80f), C.Text, FontWeight.Medium)
-            T(r.sub, 16.sp, color = C.Muted, align = TextAlign.Center)
+            if (e.workout.isRepeat) {
+                val lines = remember { repeatLines(e) }
+                Spacer(Modifier.height(16.dp))
+                CardBox(Modifier.fillMaxWidth()) {
+                    lines.forEachIndexed { i, (setting, result) ->
+                        if (i > 0) Divider()
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(Modifier.size(28.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                                T("${i + 1}", 14.sp, FontWeight.Bold, C.Bg)
+                            }
+                            T(setting, 15.sp, color = C.Muted, modifier = Modifier.weight(1f), maxLines = 1)
+                            T(result, 24.sp, FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                T("Total time ${fmtMs(e.blockTotal())}", 15.sp, color = C.Muted)
+            } else {
+                Digits(r.big, fitSize(r.big, 320.dp, 80f), C.Text, FontWeight.Medium)
+                T(r.sub, 16.sp, color = C.Muted, align = TextAlign.Center)
+            }
         }
         PrimaryButton("Done", color, onDone, icon = null)
     }

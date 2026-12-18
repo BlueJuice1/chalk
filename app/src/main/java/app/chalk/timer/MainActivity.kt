@@ -29,7 +29,7 @@ object BuildConfigInfo {
 
 private sealed interface Route {
     data object Home : Route
-    data class Setup(val mode: Mode) : Route
+    data class Setup(val mode: Mode, val last: Workout? = null) : Route
     data class Run(val workout: Workout, val from: Mode) : Route
     data object Settings : Route
 }
@@ -73,17 +73,17 @@ private fun App(store: Store, cues: Cues) {
             onSettings = { route = Route.Settings },
         )
         is Route.Setup -> when (r.mode) {
-            Mode.FOR_TIME -> SetupForTime(store, home, start(r.mode))
-            Mode.AMRAP -> SetupAmrap(store, home, start(r.mode))
-            Mode.EMOM -> SetupEmom(store, home, start(r.mode))
+            Mode.FOR_TIME -> SetupForTime(store, r.last, home, start(r.mode))
+            Mode.AMRAP -> SetupAmrap(store, r.last, home, start(r.mode))
+            Mode.EMOM -> SetupEmom(store, r.last, home, start(r.mode))
             Mode.TABATA -> SetupTabata(store, home, start(r.mode))
-            Mode.MIX, Mode.REST -> MixBuilder(store, home, start(Mode.MIX))
+            Mode.MIX, Mode.REST -> MixBuilder(store, r.last, home, start(Mode.MIX))
         }
         is Route.Run -> RunScreen(
             workout = r.workout,
             settings = settings,
             cues = cues,
-            onExit = { route = Route.Setup(r.from) },
+            onExit = { route = Route.Setup(r.from, r.workout) },
             onCancel = home,
         )
         Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
