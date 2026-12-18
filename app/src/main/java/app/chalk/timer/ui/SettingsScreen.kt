@@ -93,8 +93,6 @@ fun SettingsScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () 
                 ValueRow("Source code", "github.com/" + app.chalk.timer.BuildConfig.REPO) {
                     app.chalk.timer.update.Updater.openPage(ctx, "https://github.com/" + app.chalk.timer.BuildConfig.REPO)
                 }
-                Divider()
-                ValueRow("Licence", "MIT")
             }
         }
     }
