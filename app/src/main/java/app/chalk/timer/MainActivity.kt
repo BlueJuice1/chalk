@@ -15,7 +15,6 @@ import app.chalk.timer.model.Mode
 import app.chalk.timer.model.Workout
 import app.chalk.timer.ui.ChalkTheme
 import app.chalk.timer.ui.HomeScreen
-import app.chalk.timer.ui.LogScreen
 import app.chalk.timer.ui.MixBuilder
 import app.chalk.timer.ui.RunScreen
 import app.chalk.timer.ui.SettingsScreen
@@ -32,7 +31,6 @@ private sealed interface Route {
     data object Home : Route
     data class Setup(val mode: Mode) : Route
     data class Run(val workout: Workout, val from: Mode) : Route
-    data object Log : Route
     data object Settings : Route
 }
 
@@ -46,7 +44,7 @@ class MainActivity : ComponentActivity() {
         BuildConfigInfo.versionName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull() ?: ""
-        val store = Store(this)
+        val store = Store(this).also { it.dropOldLog() }
         cues = Cues(this)
         setContent { ChalkTheme { App(store, cues) } }
     }
@@ -70,7 +68,6 @@ private fun App(store: Store, cues: Cues) {
     when (val r = route) {
         Route.Home -> HomeScreen(
             onMode = { route = Route.Setup(it) },
-            onLog = { route = Route.Log },
             onSettings = { route = Route.Settings },
         )
         is Route.Setup -> when (r.mode) {
@@ -85,9 +82,7 @@ private fun App(store: Store, cues: Cues) {
             settings = settings,
             cues = cues,
             onExit = { route = Route.Setup(r.from) },
-            onSave = { store.addLog(it) },
         )
-        Route.Log -> LogScreen(store, home)
         Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
     }
 }

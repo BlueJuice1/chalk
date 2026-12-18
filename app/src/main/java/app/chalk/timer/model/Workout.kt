@@ -75,7 +75,7 @@ fun Block.totalSec(): Int? = when (this) {
 }
 
 fun Block.describe(): String = when (this) {
-    is ForTimeBlock -> (capSec?.let { "Cap ${fmt(it)}" } ?: "No cap") + " · $rounds round" + if (rounds == 1) "" else "s"
+    is ForTimeBlock -> capSec?.let { "Cap ${fmt(it)}" } ?: "No cap"
     is AmrapBlock -> "Cap ${fmt(capSec)}"
     is EmomBlock -> "${fmt(everySec)} × $rounds"
     is TabataBlock -> "$workSec/$restSec × $rounds" + if (sets > 1) " × $sets sets" else ""

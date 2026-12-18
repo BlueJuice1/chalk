@@ -100,14 +100,6 @@ fun SetupForTime(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
             { b = b.copy(capSec = cap.stepped(60, 0, 180 * 60)) },
             sub = if (cap == 0) "Clock runs until you tap Finish" else "Clock stops at the cap",
         )
-        CardBox(Modifier.fillMaxWidth()) {
-            SmallStepper(
-                "Rounds", "${b.rounds}",
-                { b = b.copy(rounds = b.rounds.stepped(-1, 1, 99)) },
-                { b = b.copy(rounds = b.rounds.stepped(1, 1, 99)) },
-                sub = "Tap + Round as you finish each one for splits",
-            )
-        }
     }
 }
 
@@ -137,15 +129,15 @@ fun SetupEmom(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
         store.saveBlock(b); onStart(Workout(listOf(b), false))
     }) {
         BigCard(
-            "Rounds", "${b.rounds}", "rounds",
-            { b = b.copy(rounds = b.rounds.stepped(-1, 1, 99)) },
-            { b = b.copy(rounds = b.rounds.stepped(1, 1, 99)) },
+            "Every", fmt(b.everySec), "interval",
+            { b = b.copy(everySec = b.everySec.stepped(-15, 15, 10 * 60)) },
+            { b = b.copy(everySec = b.everySec.stepped(15, 15, 10 * 60)) },
         )
         CardBox(Modifier.fillMaxWidth()) {
             SmallStepper(
-                "Every", fmt(b.everySec),
-                { b = b.copy(everySec = b.everySec.stepped(-15, 15, 10 * 60)) },
-                { b = b.copy(everySec = b.everySec.stepped(15, 15, 10 * 60)) },
+                "Rounds", "${b.rounds}",
+                { b = b.copy(rounds = b.rounds.stepped(-1, 1, 99)) },
+                { b = b.copy(rounds = b.rounds.stepped(1, 1, 99)) },
             )
         }
         TotalLine("Total ${fmt(b.everySec * b.rounds)}")
@@ -195,12 +187,12 @@ private fun TabataFields(b: TabataBlock, set: (TabataBlock) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MixBuilder(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    val blocks = remember { mutableStateListOf<Block>().apply { addAll(store.loadMix()) } }
+    val blocks = remember { mutableStateListOf<Block>() }
     var open by remember { mutableStateOf<Int?>(null) }
     val total = Workout(blocks.toList().ifEmpty { listOf(RestBlock(0)) }, true).totalSec
 
     SetupFrame(Mode.MIX, onBack, {
-        store.saveMix(blocks.toList()); onStart(Workout(blocks.toList(), true))
+        onStart(Workout(blocks.toList(), true))
     }, startEnabled = blocks.any { it !is RestBlock }) {
         TotalLine(
             "${blocks.size} block" + (if (blocks.size == 1) "" else "s") + " · " +
@@ -264,8 +256,6 @@ private fun BlockEditor(b: Block, set: (Block) -> Unit) {
             SmallStepper("Time cap", if (cap == 0) "None" else fmt(cap),
                 { set(b.copy(capSec = cap.stepped(-60, 0, 180 * 60).takeIf { it > 0 })) },
                 { set(b.copy(capSec = cap.stepped(60, 0, 180 * 60))) })
-            Divider()
-            SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
         is AmrapBlock -> SmallStepper("Time", fmt(b.capSec), { set(b.copy(capSec = b.capSec.stepped(-60, 60, 180 * 60))) }, { set(b.copy(capSec = b.capSec.stepped(60, 60, 180 * 60))) })
         is EmomBlock -> {

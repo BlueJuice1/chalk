@@ -22,16 +22,6 @@ data class Settings(
     val flash: Boolean = false,
 )
 
-data class LogEntry(
-    val timestamp: Long,
-    val mode: String,
-    val title: String,
-    val detail: String,
-    val result: String,
-    val durationSec: Int,
-    val notes: String,
-)
-
 /** Everything is kept in private app storage on the phone. Nothing is sent anywhere. */
 class Store(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("chalk", Context.MODE_PRIVATE)
@@ -65,13 +55,6 @@ class Store(context: Context) {
         ?: EmomBlock(everySec = 60, rounds = 12)
     fun loadTabata() = prefs.getString("cfg_tabata", null)?.let { blockFromJson(JSONObject(it)) as? TabataBlock }
         ?: TabataBlock(workSec = 20, restSec = 10, rounds = 8, sets = 1, setRestSec = 60)
-    fun loadMix(): List<Block> = prefs.getString("cfg_mix", null)?.let { s ->
-        val a = JSONArray(s)
-        (0 until a.length()).mapNotNull { blockFromJson(a.getJSONObject(it)) }
-    }?.takeIf { it.isNotEmpty() } ?: listOf(
-        EmomBlock(60, 10), RestBlock(120), AmrapBlock(12 * 60), RestBlock(120), TabataBlock(20, 10, 8, 1, 60),
-    )
-
     fun saveBlock(b: Block) {
         val key = when (b) {
             is ForTimeBlock -> "cfg_fortime"
@@ -83,45 +66,8 @@ class Store(context: Context) {
         prefs.edit().putString(key, blockToJson(b).toString()).apply()
     }
 
-    fun saveMix(blocks: List<Block>) {
-        val a = JSONArray()
-        blocks.forEach { a.put(blockToJson(it)) }
-        prefs.edit().putString("cfg_mix", a.toString()).apply()
-    }
-
-    // ---- Workout log ----
-
-    fun loadLog(): List<LogEntry> {
-        val a = JSONArray(prefs.getString("log", "[]"))
-        return (0 until a.length()).map { i ->
-            val o = a.getJSONObject(i)
-            LogEntry(
-                timestamp = o.getLong("ts"),
-                mode = o.optString("mode"),
-                title = o.optString("title"),
-                detail = o.optString("detail"),
-                result = o.optString("result"),
-                durationSec = o.optInt("dur"),
-                notes = o.optString("notes"),
-            )
-        }.sortedByDescending { it.timestamp }
-    }
-
-    fun saveLog(entries: List<LogEntry>) {
-        val a = JSONArray()
-        entries.forEach { e ->
-            a.put(
-                JSONObject()
-                    .put("ts", e.timestamp).put("mode", e.mode).put("title", e.title).put("detail", e.detail)
-                    .put("result", e.result).put("dur", e.durationSec).put("notes", e.notes),
-            )
-        }
-        prefs.edit().putString("log", a.toString()).apply()
-    }
-
-    fun addLog(e: LogEntry) = saveLog(listOf(e) + loadLog())
-
-    fun deleteLog(e: LogEntry) = saveLog(loadLog().filterNot { it == e })
+    /** Old versions kept a workout log; it's no longer used, so remove it. */
+    fun dropOldLog() { prefs.edit().remove("log").remove("cfg_mix").apply() }
 
     companion object {
         fun blockToJson(b: Block): JSONObject = when (b) {

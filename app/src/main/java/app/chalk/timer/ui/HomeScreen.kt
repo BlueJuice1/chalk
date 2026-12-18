@@ -52,15 +52,18 @@ fun Wordmark(size: Int = 34) {
 }
 
 @Composable
-fun HomeScreen(onMode: (Mode) -> Unit, onLog: () -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(onMode: (Mode) -> Unit, onSettings: () -> Unit) {
     Screen {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Wordmark() }
-                CircleButton(Icons.Settings, "Settings", onSettings)
-            }
-            Spacer(Modifier.height(24.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Wordmark() }
+            CircleButton(Icons.Settings, "Settings", onSettings)
+        }
+        // Timer buttons sit in the middle of the space below the logo.
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 cards.forEach { c ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.Card)
@@ -80,17 +83,6 @@ fun HomeScreen(onMode: (Mode) -> Unit, onLog: () -> Unit, onSettings: () -> Unit
                         Icon(Icons.Chevron, null, tint = C.Faint, modifier = Modifier.size(20.dp))
                     }
                 }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(C.Card)
-                    .tap(RoundedCornerShape(16.dp), onClick = onLog).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(Icons.List, null, tint = C.Text, modifier = Modifier.size(20.dp))
-                T("Workout log", 16.sp, FontWeight.Medium, modifier = Modifier.weight(1f))
-                Icon(Icons.Chevron, null, tint = C.Faint, modifier = Modifier.size(20.dp))
             }
         }
     }

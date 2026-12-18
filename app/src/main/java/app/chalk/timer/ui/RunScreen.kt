@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.chalk.timer.cues.Beep
 import app.chalk.timer.cues.Cues
-import app.chalk.timer.data.LogEntry
 import app.chalk.timer.data.Settings
 import app.chalk.timer.engine.Phase
 import app.chalk.timer.engine.Segment
@@ -73,7 +72,6 @@ private data class View(
     val color: Color,
     val bg: Color,
     val track: Color,
-    val canLap: Boolean,
     val canFinish: Boolean,
     val isPrep: Boolean,
     val segments: Pair<Int, Int>?, // (done, total) for EMOM/Tabata bars
@@ -92,7 +90,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
 
     if (seg.phase == Phase.PREP) {
         val c = (w.blocks.first().mode).color()
-        return View("${ceilSec(rem)}", w.header, "GET READY", "", 1f - frac, c, C.Bg, C.Track, false, false, true, null)
+        return View("${ceilSec(rem)}", w.header, "GET READY", "", 1f - frac, c, C.Bg, C.Track, false, true, null)
     }
     val b = seg.block!!
     val mode = b.mode
@@ -109,18 +107,16 @@ private fun viewFor(e: TimerEngine, now: Long): View {
 
     return when (b) {
         is ForTimeBlock -> {
-            val laps = e.lapCount(seg.blockIndex)
-            val info = "Round ${minOf(laps + 1, b.rounds)} of ${b.rounds}"
+            val info = if (dur != null) "${fmt(ceilSec(rem))} to cap" else "Tap Finish when done"
             val p = if (dur != null) frac else (el % 60_000L) / 60_000f
-            View(fmtMs(el), top, if (b.capSec != null) "CAP ${fmt(b.capSec)}" else "FOR TIME", info, p, color, bg, track, true, true, false, null)
+            View(fmtMs(el), top, if (b.capSec != null) "CAP ${fmt(b.capSec)}" else "FOR TIME", info, p, color, bg, track, true, false, null)
         }
         is AmrapBlock -> {
-            val laps = e.lapCount(seg.blockIndex)
-            View(fmt(ceilSec(rem)), top, "REMAINING", "$laps round" + if (laps == 1) "" else "s", 1f - frac, color, bg, track, true, false, false, null)
+            View(fmt(ceilSec(rem)), top, "REMAINING", "of ${fmt(b.capSec)}", 1f - frac, color, bg, track, false, false, null)
         }
         is EmomBlock -> View(
             fmt(ceilSec(rem)), top, "EVERY ${fmt(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
-            1f - frac, color, bg, track, false, false, false, Pair(seg.round - 1, seg.rounds),
+            1f - frac, color, bg, track, false, false, Pair(seg.round - 1, seg.rounds),
         )
         is TabataBlock -> {
             val cap = when (seg.phase) {
@@ -132,10 +128,10 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             val done = seg.round - (if (seg.phase == Phase.WORK) 1 else 0)
             View(
                 fmt(ceilSec(rem)), top, cap + setInfo, "Round ${seg.round} of ${seg.rounds}",
-                1f - frac, color, bg, track, false, false, false, Pair(done, seg.rounds),
+                1f - frac, color, bg, track, false, false, Pair(done, seg.rounds),
             )
         }
-        is RestBlock -> View(fmt(ceilSec(rem)), top, "REST", "Next block coming up", 1f - frac, color, bg, track, false, false, false, null)
+        is RestBlock -> View(fmt(ceilSec(rem)), top, "REST", "Next block coming up", 1f - frac, color, bg, track, false, false, null)
     }
 }
 
@@ -194,7 +190,6 @@ fun RunScreen(
     settings: Settings,
     cues: Cues,
     onExit: () -> Unit,
-    onSave: (LogEntry) -> Unit,
 ) {
     val engine = remember { TimerEngine(workout, settings.prepSec) }
     val player = remember { CuePlayer(cues, settings) }
@@ -231,7 +226,7 @@ fun RunScreen(
     }
 
     if (done) {
-        FinishedScreen(engine, onDone = onExit, onSave = { onSave(it); onExit() })
+        FinishedScreen(engine, onDone = onExit)
         return
     }
 
@@ -239,7 +234,6 @@ fun RunScreen(
     val v = viewFor(engine, t)
 
     fun pause() { engine.pause(SystemClock.elapsedRealtime()); paused = true }
-    fun lap() { engine.lap(SystemClock.elapsedRealtime()) ; now = SystemClock.elapsedRealtime() }
     fun finishBlock() { player.handle(engine.endSegment(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
     fun skipPrep() { if (v.isPrep) finishBlock() }
 
@@ -261,9 +255,9 @@ fun RunScreen(
         HideBarsWhen(wide)
         val toggleSound = { muted = !muted; player.muted = muted }
         if (wide) {
-            WideLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::lap, ::finishBlock, workout.isMix)
+            WideLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::finishBlock, workout.isMix)
         } else {
-            TallLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::lap, ::finishBlock, workout.isMix, engine)
+            TallLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::finishBlock, workout.isMix, engine)
         }
     }
 }
@@ -295,7 +289,7 @@ private fun TopRow(v: View, muted: Boolean, onClose: () -> Unit, onSound: () -> 
 @Composable
 private fun TallLayout(
     v: View, w: Dp, h: Dp, muted: Boolean,
-    onPause: () -> Unit, onSound: () -> Unit, onLap: () -> Unit, onFinish: () -> Unit,
+    onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
     isMix: Boolean, engine: TimerEngine,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
@@ -323,17 +317,12 @@ private fun TallLayout(
         } else {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircleButton(Icons.Pause, "Pause", onPause, bg = chip, size = 64.dp, iconSize = 24.dp)
-                if (v.canLap) {
-                    PrimaryButton("+ Round", v.color, onLap, Modifier.weight(1f), icon = null, height = 64.dp)
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
+                CircleButton(Icons.Pause, "Pause", onPause, bg = chip, size = 72.dp, iconSize = 26.dp)
                 if (v.canFinish) {
-                    SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.width(96.dp), height = 64.dp, bg = chip)
+                    SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.weight(1f), height = 72.dp, bg = chip)
                 }
             }
         }
@@ -343,7 +332,7 @@ private fun TallLayout(
 @Composable
 private fun WideLayout(
     v: View, w: Dp, h: Dp, muted: Boolean,
-    onPause: () -> Unit, onSound: () -> Unit, onLap: () -> Unit, onFinish: () -> Unit, isMix: Boolean,
+    onPause: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit, isMix: Boolean,
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
@@ -374,7 +363,6 @@ private fun WideLayout(
                 CircleButton(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound on" else "Mute", onSound, bg = chip)
                 CircleButton(Icons.Pause, "Pause", onPause, bg = chip)
             }
-            if (v.canLap) PrimaryButton("+ Round", v.color, onLap, Modifier.fillMaxWidth(), icon = null, height = 64.dp)
             if (v.canFinish) SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 52.dp, bg = chip)
             if (v.isPrep) T("Tap to skip", 13.sp, color = C.Faint)
         }
@@ -443,39 +431,22 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinis
 
 // ---------------- Finished ----------------
 
-private data class Result(val big: String, val sub: String, val splits: List<Long>)
+private data class Result(val big: String, val sub: String)
 
 private fun resultOf(e: TimerEngine): Result {
     val w = e.workout
     val total = e.blockTotal()
-    if (w.isMix) {
-        val lines = w.blocks.mapIndexedNotNull { i, b ->
-            when (b) {
-                is AmrapBlock -> "AMRAP ${e.lapCount(i)} rds"
-                is ForTimeBlock -> e.blockDurationMs(i)?.let { "For Time ${fmtMs(it)}" }
-                else -> null
-            }
-        }
-        return Result(fmtMs(total), (listOf("${w.blocks.size} blocks") + lines).joinToString(" · "), emptyList())
-    }
+    if (w.isMix) return Result(fmtMs(total), "${w.blocks.size} blocks")
     return when (val b = w.blocks.first()) {
         is ForTimeBlock -> {
             val d = e.blockDurationMs(0) ?: total
             val capped = b.capSec != null && d >= b.capSec * 1000L
-            val laps = e.lapCount(0)
-            Result(
-                if (capped) "Capped" else fmtMs(d),
-                (if (capped) "Time cap ${fmt(b.capSec!!)} · " else "") + "$laps of ${b.rounds} rounds",
-                e.splits(0),
-            )
+            Result(if (capped) "Capped" else fmtMs(d), if (capped) "Time cap ${fmt(b.capSec!!)}" else "Your time")
         }
-        is AmrapBlock -> {
-            val laps = e.lapCount(0)
-            Result("$laps round" + (if (laps == 1) "" else "s"), "in ${fmtMs(e.blockDurationMs(0) ?: total)}", e.splits(0))
-        }
-        is EmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}", emptyList())
-        is TabataBlock -> Result("${e.completedWork(0)}/${b.rounds * b.sets}", "rounds · ${fmtMs(total)}", emptyList())
-        is RestBlock -> Result(fmtMs(total), "", emptyList())
+        is AmrapBlock -> Result(fmtMs(e.blockDurationMs(0) ?: total), "AMRAP")
+        is EmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}")
+        is TabataBlock -> Result("${e.completedWork(0)}/${b.rounds * b.sets}", "rounds · ${fmtMs(total)}")
+        is RestBlock -> Result(fmtMs(total), "")
     }
 }
 
@@ -483,56 +454,21 @@ private fun TimerEngine.blockTotal(): Long =
     workout.blocks.indices.sumOf { blockDurationMs(it) ?: 0L }
 
 @Composable
-private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit, onSave: (LogEntry) -> Unit) {
+private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit) {
     val r = remember { resultOf(e) }
     val color = e.workout.mode.color()
     Screen {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            T("Today", 15.sp, FontWeight.SemiBold, C.Muted)
-            T(e.workout.header, 14.sp, FontWeight.SemiBold, color, spacing = 1.sp)
-            Spacer(Modifier.height(28.dp))
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                T("DONE", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
-                Digits(r.big, fitSize(r.big, 320.dp, 80f), C.Text, FontWeight.Medium)
-                T(r.sub, 15.sp, color = C.Muted, align = TextAlign.Center)
-            }
-            if (r.splits.isNotEmpty()) {
-                Spacer(Modifier.height(28.dp))
-                Label("Splits")
-                Spacer(Modifier.height(10.dp))
-                val longest = r.splits.max().coerceAtLeast(1)
-                r.splits.forEachIndexed { i, s ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        T("R${i + 1}", 14.sp, color = C.Muted, modifier = Modifier.width(34.dp))
-                        Box(Modifier.weight(1f).height(10.dp)) {
-                            Box(
-                                Modifier.fillMaxWidth(s.toFloat() / longest).height(10.dp)
-                                    .clip(RoundedCornerShape(5.dp)).background(Color(0xFF8A6340)),
-                            )
-                        }
-                        T(fmtMs(s), 14.sp, FontWeight.Medium, modifier = Modifier.width(56.dp), align = TextAlign.End)
-                    }
-                }
-            }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            T(e.workout.header, 16.sp, FontWeight.SemiBold, color, spacing = 1.sp)
+            Spacer(Modifier.height(16.dp))
+            T("DONE", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
+            Digits(r.big, fitSize(r.big, 320.dp, 80f), C.Text, FontWeight.Medium)
+            T(r.sub, 16.sp, color = C.Muted, align = TextAlign.Center)
         }
-        PrimaryButton("Save to log", color, {
-            onSave(
-                LogEntry(
-                    timestamp = System.currentTimeMillis(),
-                    mode = e.workout.mode.name,
-                    title = e.workout.header,
-                    detail = e.workout.detail,
-                    result = r.big + if (r.sub.isNotEmpty()) " · " + r.sub else "",
-                    durationSec = (e.blockTotal() / 1000).toInt(),
-                    notes = "",
-                ),
-            )
-        }, icon = null)
-        Spacer(Modifier.height(10.dp))
-        SecondaryButton("Don't save", onDone, Modifier.fillMaxWidth(), height = 48.dp)
+        PrimaryButton("Done", color, onDone, icon = null)
     }
 }
