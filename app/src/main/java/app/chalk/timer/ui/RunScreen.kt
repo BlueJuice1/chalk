@@ -135,7 +135,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
     }
 }
 
-/** Plays the beep / voice / buzz for each engine event. */
+/** Plays the beep / buzz for each engine event. Beeps only, no voice. */
 private class CuePlayer(val cues: Cues, val s: Settings) {
     var muted = false
 
@@ -143,11 +143,9 @@ private class CuePlayer(val cues: Cues, val s: Settings) {
         for (ev in events) when (ev) {
             is TimerEvent.SegmentStarted -> started(ev.segment, workout)
             is TimerEvent.CountdownTick -> beep(Beep.SHORT)
-            TimerEvent.Halfway -> if (s.calls) say("Halfway")
-            TimerEvent.OneMinuteLeft -> if (s.calls) say("One minute left")
+            TimerEvent.Halfway, TimerEvent.OneMinuteLeft -> if (s.calls) beep(Beep.DOUBLE)
             TimerEvent.Finished -> {
                 beep(Beep.END)
-                say("Time")
                 buzz(600)
             }
         }
@@ -155,32 +153,19 @@ private class CuePlayer(val cues: Cues, val s: Settings) {
 
     private fun started(seg: Segment, w: Workout) {
         when (seg.phase) {
-            Phase.PREP -> say("Get ready")
+            Phase.PREP -> {}
             Phase.WORK -> {
                 beep(Beep.GO)
                 buzz(300)
-                val b = seg.block
-                val first = seg.round == 1 && seg.set == 1
-                when {
-                    b is EmomBlock -> when {
-                        first -> say("Go")
-                        seg.round == seg.rounds -> say("Last round")
-                    }
-                    b is TabataBlock -> if (first) say("Go") else if (seg.round == seg.rounds) say("Last round")
-                    w.isMix && b != null -> say(b.mode.title)
-                    else -> say("Go")
-                }
             }
             Phase.REST, Phase.SET_REST -> {
                 beep(Beep.REST)
                 buzz(150)
-                if (seg.block is RestBlock || seg.phase == Phase.SET_REST) say("Rest")
             }
         }
     }
 
     private fun beep(b: Beep) { if (!muted && s.beeps) cues.beep(b) }
-    private fun say(t: String) { if (!muted && s.voice) cues.say(t) }
     private fun buzz(ms: Long) { if (s.vibrate) cues.buzz(ms) }
 }
 
@@ -211,7 +196,6 @@ fun RunScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (settings.voice) cues.warmUpVoice()
         player.handle(engine.start(SystemClock.elapsedRealtime()), workout)
         while (!engine.finished) {
             delay(40)

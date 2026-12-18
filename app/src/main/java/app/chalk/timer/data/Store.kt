@@ -13,7 +13,6 @@ import org.json.JSONObject
 
 data class Settings(
     val beeps: Boolean = true,
-    val voice: Boolean = true,
     val calls: Boolean = true,
     val prepSec: Int = 10,
     val keepScreenOn: Boolean = true,
@@ -28,7 +27,6 @@ class Store(context: Context) {
 
     fun loadSettings(): Settings = Settings(
         beeps = prefs.getBoolean("beeps", true),
-        voice = prefs.getBoolean("voice", true),
         calls = prefs.getBoolean("calls", true),
         prepSec = prefs.getInt("prepSec", 10),
         keepScreenOn = prefs.getBoolean("keepScreenOn", true),
@@ -39,7 +37,7 @@ class Store(context: Context) {
 
     fun saveSettings(s: Settings) {
         prefs.edit()
-            .putBoolean("beeps", s.beeps).putBoolean("voice", s.voice).putBoolean("calls", s.calls)
+            .putBoolean("beeps", s.beeps).putBoolean("calls", s.calls)
             .putInt("prepSec", s.prepSec).putBoolean("keepScreenOn", s.keepScreenOn)
             .putBoolean("rotate", s.rotate).putBoolean("vibrate", s.vibrate).putBoolean("flash", s.flash)
             .apply()

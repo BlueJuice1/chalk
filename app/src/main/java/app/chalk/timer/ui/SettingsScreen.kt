@@ -58,9 +58,7 @@ fun SettingsScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () 
             CardBox(Modifier.fillMaxWidth()) {
                 SwitchRow("Beeps", s.beeps, { onChange(s.copy(beeps = it)) })
                 Divider()
-                SwitchRow("Voice", s.voice, { onChange(s.copy(voice = it)) })
-                Divider()
-                SwitchRow("Halfway and 1-minute calls", s.calls, { onChange(s.copy(calls = it)) })
+                SwitchRow("Halfway and 1-minute beeps", s.calls, { onChange(s.copy(calls = it)) })
                 Divider()
                 SwitchRow("Vibrate", s.vibrate, { onChange(s.copy(vibrate = it)) })
             }

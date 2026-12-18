@@ -8,45 +8,31 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.speech.tts.TextToSpeech
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
 
-enum class Beep(val hz: Double, val ms: Int) {
+/** [pips] > 1 plays that many short pips with gaps (used for halfway / 1 minute left). */
+enum class Beep(val hz: Double, val ms: Int, val pips: Int = 1) {
     SHORT(880.0, 160),
     GO(1320.0, 650),
     REST(660.0, 650),
     END(1320.0, 1200),
+    DOUBLE(1100.0, 360, 2),
 }
 
 /**
  * Beeps are generated on the phone as sine tones (no sound files, no network).
- * Voice uses the phone's own text-to-speech engine.
  */
 class Cues(context: Context) {
     private val app = context.applicationContext
     private val sampleRate = 44_100
     private val tracks = mutableMapOf<Beep, AudioTrack>()
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
         (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
     } else {
         @Suppress("DEPRECATION")
         app.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-    }
-
-    fun warmUpVoice() {
-        if (tts != null) return
-        tts = TextToSpeech(app) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.getDefault()
-                tts?.setAudioAttributes(attrs)
-                ttsReady = true
-            }
-        }
     }
 
     private val attrs = AudioAttributes.Builder()
@@ -64,11 +50,6 @@ class Cues(context: Context) {
         }
     }
 
-    fun say(text: String) {
-        if (!ttsReady) return
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chalk")
-    }
-
     fun buzz(ms: Long) {
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
@@ -78,17 +59,19 @@ class Cues(context: Context) {
     fun release() {
         tracks.values.forEach { it.release() }
         tracks.clear()
-        tts?.shutdown()
-        tts = null
-        ttsReady = false
     }
 
     private fun makeTrack(b: Beep): AudioTrack {
         val n = sampleRate * b.ms / 1000
         val data = ShortArray(n)
         val fade = sampleRate / 100 // 10 ms fade in/out so it doesn't click
+        // Split into pips: each pip is on for 60% of its slot, silent for the rest.
+        val slot = n / b.pips
+        val on = if (b.pips == 1) slot else slot * 6 / 10
         for (i in 0 until n) {
-            val env = min(1.0, min(i, n - 1 - i).toDouble() / fade)
+            val j = i % slot
+            if (j >= on) continue
+            val env = min(1.0, min(j, on - 1 - j).toDouble() / fade)
             data[i] = (sin(2 * PI * b.hz * i / sampleRate) * env * 0.8 * Short.MAX_VALUE).toInt().toShort()
         }
         val track = AudioTrack.Builder()

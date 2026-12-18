@@ -98,8 +98,9 @@ object Icons {
     val Shield = icon("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "M9 12l2 2 4-4")
     val ModeForTime = icon("M12 7v5l3 2", "M12 5a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M10 2h4", stroke = 2.2f)
     val ModeAmrap = icon("M21 12a9 9 0 1 1-3-6.7", "M21 4v5h-5", stroke = 2.2f)
-    val ModeEmom = icon("M4 12h3l2-5 4 10 2-5h5", stroke = 2.2f)
-    val ModeTabata = icon("M5 18V8", "M10 18V4", "M15 18v-7", "M20 18V6", stroke = 2.2f)
+    // EMOM: clock with a repeat arrow. Tabata: heart-rate trace with even spikes and dips.
+    val ModeEmom = icon("M20 12a8 8 0 1 1-2.3-5.6", "M20 4v4.5h-4.5", "M12 8v4l2.5 2", stroke = 2.1f)
+    val ModeTabata = icon("M2 13h3l2-6 3 11 2-5h2l2-6 3 11 2-5h1", stroke = 2.1f)
     val ModeMix = icon("M4.5 4h15a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 7.5v-2A1.5 1.5 0 0 1 4.5 4z", "M4.5 15h15a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-2A1.5 1.5 0 0 1 4.5 15z", "M12 9v6", stroke = 2.2f)
     val Up = icon("M6 15l6-6 6 6")
     val Down = icon("M6 9l6 6 6-6")
