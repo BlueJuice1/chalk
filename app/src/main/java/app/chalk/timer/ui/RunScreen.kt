@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -111,12 +112,12 @@ private fun viewFor(e: TimerEngine, now: Long): View {
 
     return when (b) {
         is ForTimeBlock -> {
-            val info = if (dur != null) "${fmt(ceilSec(rem))} to cap" else "Tap Finish when done"
+            val info = "" // the cap is already shown in the caption; no countdown-to-cap here
             val p = if (dur != null) frac else (el % 60_000L) / 60_000f
             View(fmtMs(el), top, if (b.capSec != null) "CAP ${fmt(b.capSec)}" else "FOR TIME", info, p, color, bg, track, true, false, null, countsDown = false)
         }
         is AmrapBlock -> {
-            View(fmt(ceilSec(rem)), top, "REMAINING", "of ${fmt(b.capSec)}", 1f - frac, color, bg, track, false, false, null)
+            View(fmt(ceilSec(rem)), top, "REMAINING", "", 1f - frac, color, bg, track, false, false, null)
         }
         is EmomBlock -> View(
             fmt(ceilSec(rem)), top, "EVERY ${fmt(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
@@ -229,8 +230,7 @@ fun RunScreen(
         PausedScreen(
             v, engine.workoutElapsedMs(t),
             onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
-            onFinish = { engine.stop(SystemClock.elapsedRealtime()); paused = false },
-            onDiscard = onExit,
+            onEnd = { engine.stop(SystemClock.elapsedRealtime()); paused = false },
         )
         return
     }
@@ -289,7 +289,7 @@ private fun TallLayout(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     T(v.caption, 18.sp, FontWeight.SemiBold, v.color, spacing = 1.5.sp, maxLines = 1)
                     Digits(v.digits, fitSize(v.digits, ring * 0.78f, if (v.isPrep) 140f else 96f))
-                    T(v.info, if (v.isPrep) 16.sp else 24.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
+                    if (v.info.isNotBlank()) T(v.info, if (v.isPrep) 16.sp else 24.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
                 }
             }
         }
@@ -316,7 +316,7 @@ private fun WideLayout(
 ) {
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             CircleButton(Icons.Close, "Pause", onPause, bg = chip, size = 44.dp, iconSize = 18.dp)
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 T(v.top, 22.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
@@ -327,11 +327,17 @@ private fun WideLayout(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // As big as fits: limited by width, or by the height left between the top and bottom lines.
             val byHeight = maxHeight.value / 1.08f
-            Digits(v.digits, fitSize(v.digits, maxWidth, byHeight), weight = FontWeight.Normal)
+            val size = fitSize(v.digits, maxWidth, byHeight)
+            // Poppins puts digits low in their line box; lift by ~0.14 em so the numbers sit dead centre.
+            Box(Modifier.offset(y = (-0.14f * size.value).dp)) {
+                Digits(v.digits, size, weight = FontWeight.Normal)
+            }
         }
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            T(v.info, 22.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
-            Spacer(Modifier.width(18.dp))
+            if (v.info.isNotBlank()) {
+                T(v.info, 22.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
+                Spacer(Modifier.width(18.dp))
+            }
             Box(Modifier.weight(1f)) {
                 val seg = v.segments
                 if (seg != null && seg.second in 2..40) {
@@ -366,17 +372,14 @@ private fun HideBarsWhen(hide: Boolean) {
 }
 
 @Composable
-private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinish: () -> Unit, onDiscard: () -> Unit) {
-    var confirmDiscard by remember { mutableStateOf(false) }
-    val discard = { if (confirmDiscard) onDiscard() else confirmDiscard = true }
-    val discardLabel = if (confirmDiscard) "Tap to confirm" else "Discard"
+private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit) {
 
     @Composable
     fun Info() {
         T("PAUSED", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
         Spacer(Modifier.height(6.dp))
         Digits(v.digits, 88.sp, C.Text)
-        T(v.info, 22.sp, FontWeight.SemiBold, C.Text, align = TextAlign.Center)
+        if (v.info.isNotBlank()) T(v.info, 22.sp, FontWeight.SemiBold, C.Text, align = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
         T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
     }
@@ -389,8 +392,7 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinis
                 Spacer(Modifier.width(24.dp))
                 Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton("Resume", v.color, onResume)
-                    SecondaryButton("Finish", onFinish, Modifier.fillMaxWidth(), height = 52.dp)
-                    SecondaryButton(discardLabel, discard, Modifier.fillMaxWidth(), height = 52.dp, color = C.Danger)
+                    SecondaryButton("End workout", onEnd, Modifier.fillMaxWidth(), height = 52.dp)
                 }
             }
         } else {
@@ -402,10 +404,7 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinis
                 ) { Info() }
                 PrimaryButton("Resume", v.color, onResume)
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("Finish", onFinish, Modifier.weight(1f), height = 52.dp)
-                    SecondaryButton(discardLabel, discard, Modifier.weight(1f), height = 52.dp, color = C.Danger)
-                }
+                SecondaryButton("End workout", onEnd, Modifier.fillMaxWidth(), height = 52.dp)
             }
         }
     }
