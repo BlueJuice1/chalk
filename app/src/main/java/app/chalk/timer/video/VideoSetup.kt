@@ -6,11 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 
-/** For me: pause works as normal. Competition: the clock can't be paused; you can only stop. */
-enum class FilmMode { FOR_ME, COMPETITION }
-
+/** Filming always uses competition rules: the clock can't be paused, only stopped, so the video is proof. */
 data class VideoSetup(
-    val mode: FilmMode = FilmMode.FOR_ME,
     val front: Boolean = false,
     val athlete: String = "",
     val event: String = "",
@@ -28,7 +25,6 @@ class FilmState(context: Context) {
     var on by mutableStateOf<VideoSetup?>(null)
 
     fun last() = VideoSetup(
-        mode = if (prefs.getString("mode", "") == "competition") FilmMode.COMPETITION else FilmMode.FOR_ME,
         front = prefs.getBoolean("front", false),
         athlete = prefs.getString("athlete", "") ?: "",
         event = prefs.getString("event", "") ?: "",
@@ -37,7 +33,6 @@ class FilmState(context: Context) {
 
     fun remember(v: VideoSetup) {
         prefs.edit()
-            .putString("mode", if (v.mode == FilmMode.COMPETITION) "competition" else "forme")
             .putBoolean("front", v.front).putString("athlete", v.athlete).putString("event", v.event)
             .putBoolean("hd1080", v.hd1080).apply()
     }

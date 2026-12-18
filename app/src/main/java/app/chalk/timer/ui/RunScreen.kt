@@ -63,7 +63,6 @@ import app.chalk.timer.model.Workout
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.fmtMs
 import app.chalk.timer.model.headerDetail
-import app.chalk.timer.video.FilmMode
 import app.chalk.timer.video.Filmer
 import app.chalk.timer.video.OverlaySnap
 import app.chalk.timer.video.VideoSetup
@@ -233,7 +232,8 @@ fun RunScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val filmer = remember { video?.let { Filmer(context, it) } }
-    val competition = video?.mode == FilmMode.COMPETITION
+    // Filming uses competition rules: no pausing, only stopping, so the video is proof.
+    val competition = video != null
     var recStart by remember { mutableLongStateOf(0L) }
     var saving by remember { mutableStateOf(false) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
@@ -316,7 +316,6 @@ fun RunScreen(
                         v, engine.workoutElapsedMs(t),
                         onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
                         onEnd = ::stopAll,
-                        recording = filmer != null,
                     )
                 } else {
                     val toggleSound = { muted = !muted; player.muted = muted }
@@ -385,7 +384,6 @@ private fun FilmingLayout(
                 Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF5C5C)))
                 Spacer(Modifier.width(8.dp))
                 T("REC " + fmtMs(recMs), 14.sp, FontWeight.SemiBold, maxLines = 1)
-                if (competition) T("  · COMPETITION", 12.sp, FontWeight.SemiBold, C.Muted, maxLines = 1)
             }
             Spacer(Modifier.weight(1f))
             CircleButton(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound on" else "Mute", onSound, bg = glass)
@@ -636,9 +634,10 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
 private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, onBack: () -> Unit, video: VideoSetup? = null, camError: String? = null) {
     val color = workout.mode.color()
     val time = fmt(workout.totalSec ?: 0)
+    val wideHint = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
     val hint = camError ?: when {
-        video?.mode == FilmMode.COMPETITION -> "Recording starts when you tap · clock can't be paused"
-        video != null -> "Recording starts when you tap" + if (prepSec > 0) " · ${prepSec} s get-ready" else ""
+        video != null && wideHint -> "Recording starts when you tap · the clock can't be paused"
+        video != null -> "Want it sideways? Turn the phone now: the video keeps the way it's held when you tap"
         prepSec > 0 -> "${prepSec} s get-ready countdown first"
         else -> "Starts straight away"
     }
@@ -715,7 +714,7 @@ private fun HideBarsWhen(hide: Boolean) {
 }
 
 @Composable
-private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit, recording: Boolean = false) {
+private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit) {
 
     @Composable
     fun Info() {
@@ -725,7 +724,6 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: 
         if (v.info.isNotBlank()) T(v.info, 22.sp, FontWeight.SemiBold, C.Text, align = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
         T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
-        if (recording) T("● Still recording: the video shows PAUSED", 14.sp, color = C.Danger, modifier = Modifier.padding(top = 6.dp))
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {

@@ -50,7 +50,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import app.chalk.timer.video.FilmMode
 import app.chalk.timer.video.LocalFilm
 import app.chalk.timer.video.VideoSetup
 
@@ -102,8 +101,7 @@ fun FilmSheet(color: Color, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             T("Film this workout", 22.sp, FontWeight.SemiBold)
-            ModeOption("For me", "Pause works as normal", v.mode == FilmMode.FOR_ME, color) { v = v.copy(mode = FilmMode.FOR_ME) }
-            ModeOption("Competition", "Clock can't be paused, only stopped", v.mode == FilmMode.COMPETITION, color) { v = v.copy(mode = FilmMode.COMPETITION) }
+            T("While filming, the clock can't be paused. Slide to stop ends the workout and the video.", 15.sp, color = C.Muted)
 
             Column(Modifier.clip(RoundedCornerShape(16.dp)).background(C.Chip)) {
                 ChoiceRow("Camera", listOf("Back", "Front"), if (v.front) 1 else 0, color) { v = v.copy(front = it == 1) }
@@ -123,11 +121,16 @@ fun FilmSheet(color: Color, onClose: () -> Unit) {
                 val b = ctx.batteryPct()
                 Check(if (b >= 30) C.Tabata else C.Danger, "Battery $b%")
                 Check(color, "Turn on Do Not Disturb: a call would stop the recording")
-                Check(C.Faint, "Prop the phone where it can see you, then tap to start")
+                Check(C.Faint, "Want it sideways? Turn the phone before you tap start: the video keeps that way round")
             }
             note?.let { T(it, 14.sp, color = C.Danger) }
+            if (film.on != null) T(
+                "Turn filming off", 15.sp, FontWeight.SemiBold, C.Danger,
+                Modifier.fillMaxWidth().tap(RoundedCornerShape(12.dp), "Turn filming off") { film.on = null; onClose() }.padding(vertical = 10.dp),
+                align = TextAlign.Center,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)) {
-                SecondaryButton(if (film.on != null) "Turn off" else "Don't film", { film.on = null; onClose() }, Modifier.weight(1f), height = 56.dp, bg = C.Chip)
+                SecondaryButton("Back", onClose, Modifier.weight(1f), height = 56.dp, bg = C.Chip)
                 PrimaryButton("Film it", color, {
                     film.remember(v)
                     // Ask only for what isn't allowed yet. A refused microphone just means a silent video.
@@ -135,25 +138,6 @@ fun FilmSheet(color: Color, onClose: () -> Unit) {
                     if (missing.isEmpty()) turnOn() else ask.launch(missing.toTypedArray())
                 }, Modifier.weight(1f), icon = null, height = 56.dp)
             }
-        }
-    }
-}
-
-@Composable
-private fun ModeOption(title: String, sub: String, selected: Boolean, color: Color, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Chip)
-            .border(2.dp, if (selected) color else Color.Transparent, RoundedCornerShape(16.dp))
-            .tap(RoundedCornerShape(16.dp), "$title. $sub", onClick).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.size(22.dp).clip(CircleShape).border(2.dp, if (selected) color else C.Faint, CircleShape), contentAlignment = Alignment.Center) {
-            if (selected) Box(Modifier.size(12.dp).clip(CircleShape).background(color))
-        }
-        Column {
-            T(title, 17.sp, FontWeight.SemiBold)
-            T(sub, 14.sp, color = C.Muted)
         }
     }
 }

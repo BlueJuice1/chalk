@@ -51,7 +51,8 @@ jobs:
         run: |
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | tail -1)
           "$AAPT" dump permissions "chalk-${CHALK_VERSION_NAME}.apk" | tee perms.txt
-          ! grep -vE "^package:|VIBRATE|INTERNET|REQUEST_INSTALL_PACKAGES|DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" perms.txt
+          # CAMERA / RECORD_AUDIO: video mode, asked for only when you first film. WRITE_EXTERNAL_STORAGE only on Android 9 and older.
+          ! grep -vE "^package:|VIBRATE|INTERNET|REQUEST_INSTALL_PACKAGES|DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|'android.permission.CAMERA'|'android.permission.RECORD_AUDIO'|'android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'" perms.txt
 
       - name: Upload to the release
         if: startsWith(github.ref, 'refs/tags/v')

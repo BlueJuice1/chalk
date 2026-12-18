@@ -43,7 +43,6 @@ import app.chalk.timer.model.Workout
 import app.chalk.timer.model.describe
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.totalSec
-import app.chalk.timer.video.FilmMode
 import app.chalk.timer.video.LocalFilm
 
 private fun Int.stepped(delta: Int, min: Int, max: Int) = (this + delta).coerceIn(min, max)
@@ -70,8 +69,7 @@ private fun SetupFrame(
         Spacer(Modifier.height(12.dp))
         if (film != null) {
             T(
-                "● Filming on · " + (if (film.mode == FilmMode.COMPETITION) "Competition" else "For me") +
-                    " · " + (if (film.front) "front" else "back") + " camera",
+                "● Filming on · " + (if (film.front) "front" else "back") + " camera",
                 14.sp, color = C.Muted, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 align = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
             )
