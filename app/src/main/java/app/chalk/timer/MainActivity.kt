@@ -39,6 +39,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Volume buttons always set the media volume here (that's what the beeps use).
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         // Menus stay upright; the workout screen turns with the phone (see RunScreen).
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         BuildConfigInfo.versionName = runCatching {
@@ -82,6 +84,7 @@ private fun App(store: Store, cues: Cues) {
             settings = settings,
             cues = cues,
             onExit = { route = Route.Setup(r.from) },
+            onCancel = home,
         )
         Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
     }

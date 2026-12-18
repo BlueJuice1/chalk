@@ -2,9 +2,13 @@ package app.chalk.timer.cues
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -23,6 +27,8 @@ enum class Beep(val hz: Double, val ms: Int, val pips: Int = 1) {
 
 /**
  * Beeps are generated on the phone as sine tones (no sound files, no network).
+ * They play on the media volume (so the volume buttons control them, together with
+ * any music), and music is briefly turned down under each beep so it cuts through.
  */
 class Cues(context: Context) {
     private val app = context.applicationContext
@@ -36,11 +42,27 @@ class Cues(context: Context) {
     }
 
     private val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
+    // Ask other apps (music) to duck while beeps play; let go shortly after the last beep.
+    private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(attrs)
+        .setOnAudioFocusChangeListener { }
+        .build()
+    private val handler = Handler(Looper.getMainLooper())
+    private val releaseFocus = Runnable { audio.abandonAudioFocusRequest(focus) }
+
+    private fun duck(ms: Int) {
+        handler.removeCallbacks(releaseFocus)
+        audio.requestAudioFocus(focus)
+        handler.postDelayed(releaseFocus, ms + 400L)
+    }
+
     fun beep(b: Beep) {
+        duck(b.ms)
         val t = tracks.getOrPut(b) { makeTrack(b) }
         try {
             if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
@@ -57,6 +79,8 @@ class Cues(context: Context) {
     }
 
     fun release() {
+        handler.removeCallbacks(releaseFocus)
+        audio.abandonAudioFocusRequest(focus)
         tracks.values.forEach { it.release() }
         tracks.clear()
     }

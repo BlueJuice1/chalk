@@ -180,6 +180,7 @@ fun RunScreen(
     settings: Settings,
     cues: Cues,
     onExit: () -> Unit,
+    onCancel: () -> Unit, // leave during get-ready: straight back to the main menu
 ) {
     val engine = remember { TimerEngine(workout, settings.prepSec) }
     val player = remember { CuePlayer(cues, settings) }
@@ -211,7 +212,8 @@ fun RunScreen(
     }
 
     BackHandler(enabled = !done) {
-        if (!paused) { engine.pause(SystemClock.elapsedRealtime()); paused = true }
+        if (engine.current?.phase == Phase.PREP) onCancel()
+        else if (!paused) { engine.pause(SystemClock.elapsedRealtime()); paused = true }
     }
 
     if (done) {
@@ -224,7 +226,6 @@ fun RunScreen(
 
     fun pause() { engine.pause(SystemClock.elapsedRealtime()); paused = true }
     fun finishBlock() { player.handle(engine.endSegment(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
-    fun skipPrep() { if (v.isPrep) finishBlock() }
 
     if (paused) {
         PausedScreen(
@@ -237,15 +238,17 @@ fun RunScreen(
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(v.bg).systemBarsPadding()
-            .clickable(remember { MutableInteractionSource() }, null) { if (v.isPrep) skipPrep() else pause() },
+            // Tap anywhere pauses. During get-ready taps do nothing (no accidental skips); X leaves.
+            .clickable(remember { MutableInteractionSource() }, null, enabled = !v.isPrep) { pause() },
     ) {
         val wide = maxWidth > maxHeight
         HideBarsWhen(wide)
         val toggleSound = { muted = !muted; player.muted = muted }
+        val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
         if (wide) {
-            WideLayout(v, muted, ::pause, toggleSound, ::finishBlock, workout.isMix)
+            WideLayout(v, muted, close, toggleSound, ::finishBlock, workout.isMix)
         } else {
-            TallLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::finishBlock, workout.isMix)
+            TallLayout(v, maxWidth, maxHeight, muted, close, toggleSound, ::finishBlock, workout.isMix)
         }
     }
 }
@@ -303,7 +306,7 @@ private fun TallLayout(
             SecondaryButton(if (isMix) "Next block" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 72.dp, bg = chip)
             Spacer(Modifier.height(12.dp))
         }
-        T(if (v.isPrep) "Tap anywhere to skip" else "Tap anywhere to pause", 14.sp, color = C.Faint)
+        T(if (v.isPrep) "Tap ✕ to go back" else "Tap anywhere to pause", 14.sp, color = C.Faint)
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -350,7 +353,7 @@ private fun WideLayout(
             if (v.canFinish && !v.isPrep) {
                 SecondaryButton(if (isMix) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 44.dp, bg = chip)
             } else {
-                T(if (v.isPrep) "Tap to skip" else "Tap to pause", 14.sp, color = C.Faint, maxLines = 1)
+                T(if (v.isPrep) "Tap ✕ to go back" else "Tap to pause", 14.sp, color = C.Faint, maxLines = 1)
             }
         }
     }
