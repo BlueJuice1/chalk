@@ -92,7 +92,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
 
     if (seg.phase == Phase.PREP) {
         val c = (w.blocks.first().mode).color()
-        return View("${ceilSec(rem)}", w.header, "GET READY", "Tap to skip", 1f - frac, c, C.Bg, C.Track, false, false, true, null)
+        return View("${ceilSec(rem)}", w.header, "GET READY", "", 1f - frac, c, C.Bg, C.Track, false, false, true, null)
     }
     val b = seg.block!!
     val mode = b.mode
@@ -211,7 +211,7 @@ fun RunScreen(
             if (settings.rotate) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onDispose {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
@@ -258,6 +258,7 @@ fun RunScreen(
             .clickable(remember { MutableInteractionSource() }, null, enabled = v.isPrep) { skipPrep() },
     ) {
         val wide = maxWidth > maxHeight
+        HideBarsWhen(wide)
         val toggleSound = { muted = !muted; player.muted = muted }
         if (wide) {
             WideLayout(v, maxWidth, maxHeight, muted, ::pause, toggleSound, ::lap, ::finishBlock, workout.isMix)
@@ -381,32 +382,61 @@ private fun WideLayout(
 }
 
 @Composable
+private fun HideBarsWhen(hide: Boolean) {
+    val activity = LocalContext.current as? Activity ?: return
+    DisposableEffect(hide) {
+        val c = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        if (hide) {
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+@Composable
 private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onFinish: () -> Unit, onDiscard: () -> Unit) {
     var confirmDiscard by remember { mutableStateOf(false) }
-    Screen {
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Spacer(Modifier.height(24.dp))
-            T("PAUSED", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
-            Spacer(Modifier.height(6.dp))
-            Digits(v.digits, 88.sp, C.Text)
-            T(v.caption.lowercase().replaceFirstChar { it.uppercase() } + " · " + v.info, 15.sp, color = C.Muted, align = TextAlign.Center)
-            Spacer(Modifier.height(4.dp))
-            T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
-            Spacer(Modifier.height(24.dp))
-        }
-        PrimaryButton("Resume", v.color, onResume)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SecondaryButton("Finish & save", onFinish, Modifier.weight(1f), height = 52.dp)
-            SecondaryButton(
-                if (confirmDiscard) "Tap to confirm" else "Discard",
-                { if (confirmDiscard) onDiscard() else confirmDiscard = true },
-                Modifier.weight(1f), height = 52.dp, color = C.Danger,
-            )
+    val discard = { if (confirmDiscard) onDiscard() else confirmDiscard = true }
+    val discardLabel = if (confirmDiscard) "Tap to confirm" else "Discard"
+
+    @Composable
+    fun Info() {
+        T("PAUSED", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
+        Spacer(Modifier.height(6.dp))
+        Digits(v.digits, 88.sp, C.Text)
+        T(v.info, 22.sp, FontWeight.SemiBold, C.Text, align = TextAlign.Center)
+        Spacer(Modifier.height(4.dp))
+        T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
+        if (maxWidth > maxHeight) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Info() }
+                Spacer(Modifier.width(24.dp))
+                Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton("Resume", v.color, onResume)
+                    SecondaryButton("Finish & save", onFinish, Modifier.fillMaxWidth(), height = 52.dp)
+                    SecondaryButton(discardLabel, discard, Modifier.fillMaxWidth(), height = 52.dp, color = C.Danger)
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(20.dp)) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) { Info() }
+                PrimaryButton("Resume", v.color, onResume)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton("Finish & save", onFinish, Modifier.weight(1f), height = 52.dp)
+                    SecondaryButton(discardLabel, discard, Modifier.weight(1f), height = 52.dp, color = C.Danger)
+                }
+            }
         }
     }
 }

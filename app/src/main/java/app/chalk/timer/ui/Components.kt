@@ -256,9 +256,10 @@ fun SecondaryButton(
 ) {
     Box(
         modifier.height(height).clip(RoundedCornerShape(16.dp)).background(bg)
-            .tap(RoundedCornerShape(16.dp), onClick = onClick),
+            .tap(RoundedCornerShape(16.dp), onClick = onClick)
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { T(text, 15.sp, FontWeight.SemiBold, color) }
+    ) { T(text, 15.sp, FontWeight.SemiBold, color, maxLines = 1) }
 }
 
 @Composable
