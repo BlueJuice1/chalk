@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Chalk" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/chalk_bg</item>
+        <item name="android:statusBarColor">@color/chalk_bg</item>
+        <item name="android:navigationBarColor">@color/chalk_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="chalk_bg">#FF0F1113</color>
+</resources>

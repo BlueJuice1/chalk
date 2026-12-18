@@ -1,0 +1,91 @@
+package app.chalk.timer
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.chalk.timer.cues.Cues
+import app.chalk.timer.data.Store
+import app.chalk.timer.model.Mode
+import app.chalk.timer.model.Workout
+import app.chalk.timer.ui.ChalkTheme
+import app.chalk.timer.ui.HomeScreen
+import app.chalk.timer.ui.LogScreen
+import app.chalk.timer.ui.MixBuilder
+import app.chalk.timer.ui.RunScreen
+import app.chalk.timer.ui.SettingsScreen
+import app.chalk.timer.ui.SetupAmrap
+import app.chalk.timer.ui.SetupEmom
+import app.chalk.timer.ui.SetupForTime
+import app.chalk.timer.ui.SetupTabata
+
+object BuildConfigInfo {
+    var versionName: String = ""
+}
+
+private sealed interface Route {
+    data object Home : Route
+    data class Setup(val mode: Mode) : Route
+    data class Run(val workout: Workout, val from: Mode) : Route
+    data object Log : Route
+    data object Settings : Route
+}
+
+class MainActivity : ComponentActivity() {
+    private lateinit var cues: Cues
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        BuildConfigInfo.versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: ""
+        val store = Store(this)
+        cues = Cues(this)
+        setContent { ChalkTheme { App(store, cues) } }
+    }
+
+    override fun onDestroy() {
+        cues.release()
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun App(store: Store, cues: Cues) {
+    var route by remember { mutableStateOf<Route>(Route.Home) }
+    var settings by remember { mutableStateOf(store.loadSettings()) }
+
+    val home = { route = Route.Home }
+    val start = { mode: Mode -> { w: Workout -> route = Route.Run(w, mode) } }
+
+    BackHandler(enabled = route !is Route.Home && route !is Route.Run) { route = Route.Home }
+
+    when (val r = route) {
+        Route.Home -> HomeScreen(
+            onMode = { route = Route.Setup(it) },
+            onLog = { route = Route.Log },
+            onSettings = { route = Route.Settings },
+        )
+        is Route.Setup -> when (r.mode) {
+            Mode.FOR_TIME -> SetupForTime(store, home, start(r.mode))
+            Mode.AMRAP -> SetupAmrap(store, home, start(r.mode))
+            Mode.EMOM -> SetupEmom(store, home, start(r.mode))
+            Mode.TABATA -> SetupTabata(store, home, start(r.mode))
+            Mode.MIX, Mode.REST -> MixBuilder(store, home, start(Mode.MIX))
+        }
+        is Route.Run -> RunScreen(
+            workout = r.workout,
+            settings = settings,
+            cues = cues,
+            onExit = { route = Route.Setup(r.from) },
+            onSave = { store.addLog(it) },
+        )
+        Route.Log -> LogScreen(store, home)
+        Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
+    }
+}

@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+# Signing secrets never go in the repository
+keystore.properties
+*.jks
+*.keystore
+.kotlin/
