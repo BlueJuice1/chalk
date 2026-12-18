@@ -43,6 +43,8 @@ import app.chalk.timer.model.Workout
 import app.chalk.timer.model.describe
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.totalSec
+import app.chalk.timer.video.FilmMode
+import app.chalk.timer.video.LocalFilm
 
 private fun Int.stepped(delta: Int, min: Int, max: Int) = (this + delta).coerceIn(min, max)
 
@@ -56,16 +58,27 @@ private fun SetupFrame(
     title: String = mode.title,
     body: @Composable ColumnScope.() -> Unit,
 ) {
+    val film = LocalFilm.current.on
+    var sheet by remember { mutableStateOf(false) }
     Screen {
-        TopBar(title, mode.color(), onBack)
+        TopBar(title, mode.color(), onBack) { CameraButton(mode.color()) { sheet = true } }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = body,
         )
         Spacer(Modifier.height(12.dp))
-        PrimaryButton("Ready", if (startEnabled) mode.color() else C.Chip, { if (startEnabled) onStart() }, icon = null)
+        if (film != null) {
+            T(
+                "● Filming on · " + (if (film.mode == FilmMode.COMPETITION) "Competition" else "For me") +
+                    " · " + (if (film.front) "front" else "back") + " camera",
+                14.sp, color = C.Muted, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                align = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+            )
+        }
+        PrimaryButton(if (film != null) "Ready to film" else "Ready", if (startEnabled) mode.color() else C.Chip, { if (startEnabled) onStart() }, icon = null)
     }
+    if (sheet) FilmSheet(mode.color()) { sheet = false }
 }
 
 /** Seconds step for every time setting (minutes step by 1). Hold a button to repeat. */

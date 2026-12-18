@@ -102,6 +102,7 @@ object Icons {
     val ModeEmom = icon("M20 12a8 8 0 1 1-2.3-5.6", "M20 4v4.5h-4.5", "M12 8v4l2.5 2", stroke = 2.1f)
     val ModeTabata = icon("M2 13h3l2-6 3 11 2-5h2l2-6 3 11 2-5h1", stroke = 2.1f)
     val ModeMix = icon("M4.5 4h15a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 7.5v-2A1.5 1.5 0 0 1 4.5 4z", "M4.5 15h15a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-2A1.5 1.5 0 0 1 4.5 15z", "M12 9v6", stroke = 2.2f)
+    val Camera = icon("M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z", "M12 9.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z")
     val Up = icon("M6 15l6-6 6 6")
     val Down = icon("M6 9l6 6 6-6")
     val Trash = icon("M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3")

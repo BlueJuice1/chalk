@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,9 @@ import app.chalk.timer.ui.SetupAmrap
 import app.chalk.timer.ui.SetupEmom
 import app.chalk.timer.ui.SetupForTime
 import app.chalk.timer.ui.SetupTabata
+import app.chalk.timer.video.FilmState
+import app.chalk.timer.video.LocalFilm
+import app.chalk.timer.video.VideoSetup
 
 object BuildConfigInfo {
     var versionName: String = ""
@@ -30,7 +34,7 @@ object BuildConfigInfo {
 private sealed interface Route {
     data object Home : Route
     data class Setup(val mode: Mode, val last: Workout? = null) : Route
-    data class Run(val workout: Workout, val from: Mode) : Route
+    data class Run(val workout: Workout, val from: Mode, val video: VideoSetup? = null) : Route
     data object Settings : Route
 }
 
@@ -59,14 +63,17 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun App(store: Store, cues: Cues) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var route by remember { mutableStateOf<Route>(Route.Home) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
 
     val home = { route = Route.Home }
-    val start = { mode: Mode -> { w: Workout -> route = Route.Run(w, mode) } }
+    val film = remember { FilmState(context) }
+    val start = { mode: Mode -> { w: Workout -> route = Route.Run(w, mode, film.on) } }
 
     BackHandler(enabled = route !is Route.Home && route !is Route.Run) { route = Route.Home }
 
+    CompositionLocalProvider(LocalFilm provides film) {
     when (val r = route) {
         Route.Home -> HomeScreen(
             onMode = { route = Route.Setup(it) },
@@ -85,7 +92,10 @@ private fun App(store: Store, cues: Cues) {
             cues = cues,
             onExit = { route = Route.Setup(r.from, r.workout) },
             onCancel = home,
+            video = r.video,
+            onFilmingStarted = { film.on = null }, // filming is per workout: off again for the next one
         )
         Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
+    }
     }
 }

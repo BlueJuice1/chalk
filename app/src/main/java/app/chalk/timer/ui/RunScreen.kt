@@ -63,6 +63,13 @@ import app.chalk.timer.model.Workout
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.fmtMs
 import app.chalk.timer.model.headerDetail
+import app.chalk.timer.video.FilmMode
+import app.chalk.timer.video.Filmer
+import app.chalk.timer.video.OverlaySnap
+import app.chalk.timer.video.VideoSetup
+import android.net.Uri
+import androidx.camera.view.PreviewView
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -211,6 +218,8 @@ fun RunScreen(
     cues: Cues,
     onExit: () -> Unit,
     onCancel: () -> Unit, // leave during get-ready: straight back to the main menu
+    video: VideoSetup? = null, // filming this workout
+    onFilmingStarted: () -> Unit = {},
 ) {
     val engine = remember { TimerEngine(workout, settings.prepSec) }
     val player = remember { CuePlayer(cues, settings) }
@@ -221,12 +230,21 @@ fun RunScreen(
     // Ready, not running: the timer waits here until you tap the screen.
     var started by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val filmer = remember { video?.let { Filmer(context, it) } }
+    val competition = video?.mode == FilmMode.COMPETITION
+    var recStart by remember { mutableLongStateOf(0L) }
+    var saving by remember { mutableStateOf(false) }
+    var savedUri by remember { mutableStateOf<Uri?>(null) }
+    var camError by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(filmer) { onDispose { filmer?.release() } }
+
     // Keep the screen awake and allow sideways while a workout is on.
-    val activity = LocalContext.current as? Activity
     DisposableEffect(settings.keepScreenOn, settings.rotate) {
-        if (settings.keepScreenOn) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (settings.keepScreenOn || filmer != null) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activity?.requestedOrientation =
-            if (settings.rotate) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (settings.rotate || filmer != null) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onDispose {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -241,56 +259,176 @@ fun RunScreen(
             now = SystemClock.elapsedRealtime()
             if (!paused) player.handle(engine.update(now), workout)
         }
+        filmer?.stop()
         done = true
     }
 
-    BackHandler(enabled = !started) { onExit() }
-    BackHandler(enabled = started && !done) {
-        if (engine.current?.phase == Phase.PREP) onCancel()
-        else if (!paused) { engine.pause(SystemClock.elapsedRealtime()); paused = true }
+    fun begin() {
+        if (filmer != null) {
+            // The video keeps the way the phone is held now; turning it mid-workout won't flip the video.
+            @Suppress("DEPRECATION") val rotation = activity?.windowManager?.defaultDisplay?.rotation ?: 0
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            saving = true
+            recStart = SystemClock.elapsedRealtime()
+            filmer.start(rotation, video!!.audio) { uri -> savedUri = uri; saving = false }
+            onFilmingStarted()
+        }
+        started = true
     }
-
-    if (done) {
-        FinishedScreen(engine, onDone = onExit)
-        return
-    }
-
-    if (!started) {
-        WaitingScreen(workout, settings.prepSec, onStart = { started = true }, onBack = onExit)
-        return
-    }
-
-    val t = now
-    val v = viewFor(engine, t)
-
+    fun cancelPrep() { filmer?.cancel(); onCancel() }
     fun pause() { engine.pause(SystemClock.elapsedRealtime()); paused = true }
+    fun stopAll() { engine.stop(SystemClock.elapsedRealtime()); paused = false }
     fun addRound() { engine.lap(SystemClock.elapsedRealtime()); now = SystemClock.elapsedRealtime() }
     fun undoRound() { engine.undoLap(); now = SystemClock.elapsedRealtime() }
     fun finishBlock() { player.handle(engine.endSegment(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
 
-    if (paused) {
-        PausedScreen(
-            v, engine.workoutElapsedMs(t),
-            onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
-            onEnd = { engine.stop(SystemClock.elapsedRealtime()); paused = false },
-        )
-        return
+    BackHandler(enabled = !started) { onExit() }
+    BackHandler(enabled = started && !done) {
+        when {
+            engine.current?.phase == Phase.PREP -> cancelPrep()
+            competition -> {} // competition: only the slider stops the clock
+            !paused -> pause()
+        }
     }
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(v.bg).systemBarsPadding(),
-            // Slide to pause (no tap-anywhere, so a stray tap never pauses). During get-ready, X leaves.
-    ) {
+    Box(Modifier.fillMaxSize().background(C.Bg)) {
+        // The camera sits underneath everything else, so pausing or rotating never interrupts the recording.
+        if (filmer != null && !done) CameraLayer(filmer) { camError = it }
+
+        when {
+            done -> FinishedScreen(engine, onDone = onExit, filmed = filmer != null, saving = saving, saved = savedUri)
+            !started -> WaitingScreen(workout, settings.prepSec, ::begin, onExit, video, camError)
+            else -> {
+                val t = now
+                val v = viewFor(engine, t)
+                filmer?.snap = OverlaySnap(
+                    title = if (v.isPrep) workout.header else v.top,
+                    digits = v.digits,
+                    line = when {
+                        v.isPrep -> "GET READY"
+                        v.rounds != null -> if (v.rounds == 1) "1 round" else "${v.rounds} rounds"
+                        else -> v.info
+                    },
+                    paused = paused,
+                )
+                if (paused) {
+                    PausedScreen(
+                        v, engine.workoutElapsedMs(t),
+                        onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
+                        onEnd = ::stopAll,
+                        recording = filmer != null,
+                    )
+                } else {
+                    val toggleSound = { muted = !muted; player.muted = muted }
+                    // Finish ends this timer; if another follows, the button says Next instead.
+                    val hasNext = (engine.current?.blockIndex ?: 0) < workout.blocks.lastIndex
+                    if (filmer != null) {
+                        FilmingLayout(
+                            v, muted, t - recStart, competition,
+                            onCancel = ::cancelPrep,
+                            onSlide = if (competition) ::stopAll else ::pause,
+                            onSound = toggleSound, onFinish = ::finishBlock,
+                            onRound = ::addRound, onUndoRound = ::undoRound, hasNext = hasNext,
+                        )
+                    } else {
+                        BoxWithConstraints(Modifier.fillMaxSize().background(v.bg).systemBarsPadding()) {
+                            val wide = maxWidth > maxHeight
+                            HideBarsWhen(wide)
+                            // Slide to pause (no tap-anywhere, so a stray tap never pauses). During get-ready, X leaves.
+                            val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
+                            if (wide) {
+                                WideLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
+                            } else {
+                                TallLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraLayer(filmer: Filmer, onError: (String) -> Unit) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    AndroidView(
+        factory = { ctx ->
+            PreviewView(ctx).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+                filmer.bind(owner, this, onError)
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+/** While filming: the camera fills the screen; clock in a corner, buttons kept small and to the side. */
+@Composable
+private fun FilmingLayout(
+    v: View, muted: Boolean, recMs: Long, competition: Boolean,
+    onCancel: () -> Unit, onSlide: () -> Unit, onSound: () -> Unit, onFinish: () -> Unit,
+    onRound: () -> Unit, onUndoRound: () -> Unit, hasNext: Boolean,
+) {
+    val glass = C.Bg.copy(alpha = 0.78f)
+    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(14.dp)) {
         val wide = maxWidth > maxHeight
         HideBarsWhen(wide)
-        val toggleSound = { muted = !muted; player.muted = muted }
-        val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
-        // Finish ends this timer; if another follows, the button says Next instead.
-        val hasNext = (engine.current?.blockIndex ?: 0) < workout.blocks.lastIndex
+        // Top: leave (get-ready only) or the recording light, and sound.
+        Row(Modifier.fillMaxWidth().align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
+            if (v.isPrep) CircleButton(Icons.Close, "Back", onCancel, bg = glass)
+            else Row(
+                Modifier.clip(RoundedCornerShape(50)).background(glass).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFF5C5C)))
+                Spacer(Modifier.width(8.dp))
+                T("REC " + fmtMs(recMs), 14.sp, FontWeight.SemiBold, maxLines = 1)
+                if (competition) T("  · COMPETITION", 12.sp, FontWeight.SemiBold, C.Muted, maxLines = 1)
+            }
+            Spacer(Modifier.weight(1f))
+            CircleButton(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound on" else "Mute", onSound, bg = glass)
+        }
+
+        @Composable
+        fun Clock() {
+            Column(
+                Modifier.clip(RoundedCornerShape(18.dp)).background(glass).padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                T(if (v.isPrep) "GET READY" else v.top, 13.sp, FontWeight.SemiBold, v.color, spacing = 1.sp, maxLines = 1)
+                Digits(v.digits, if (wide) 72.sp else 60.sp, weight = FontWeight.Normal)
+                val line = if (v.rounds != null) "${v.rounds} rounds" else v.info
+                if (line.isNotBlank()) T(line, 15.sp, FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+
+        @Composable
+        fun Controls(modifier: Modifier) {
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (v.isPrep) {
+                    T("Recording. Tap ✕ to go back (the clip is deleted)", 13.sp, color = C.Text,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(glass).padding(horizontal = 10.dp, vertical = 6.dp))
+                    return@Column
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (v.rounds != null) RoundButton(v.color, onRound, onUndoRound, Modifier.size(width = 120.dp, height = 64.dp), "+1")
+                    if (v.canFinish) SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 64.dp, bg = glass)
+                }
+                SlideToPause(onSlide, glass, Modifier.width(280.dp), height = 56.dp, text = if (competition) "SLIDE TO STOP" else "SLIDE TO PAUSE")
+            }
+        }
+
         if (wide) {
-            WideLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
+            Controls(Modifier.align(Alignment.BottomStart))
+            Box(Modifier.align(Alignment.BottomEnd)) { Clock() }
         } else {
-            TallLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                Clock()
+                Spacer(Modifier.height(12.dp))
+                Controls(Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -455,7 +593,7 @@ private fun RoundButton(color: Color, onRound: () -> Unit, onUndo: () -> Unit, m
 
 /** Drag the knob all the way right to pause. A short or accidental drag springs back. */
 @Composable
-private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, height: Dp) {
+private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, height: Dp, text: String = "SLIDE TO PAUSE") {
     val scope = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
     var widthPx by remember { mutableStateOf(0) }
@@ -465,10 +603,10 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
     Box(
         modifier.height(height).clip(RoundedCornerShape(50)).background(track)
             .onSizeChanged { widthPx = it.width }
-            .semantics { contentDescription = "Slide to pause"; role = Role.Button; onClick { onPause(); true } },
+            .semantics { contentDescription = text.lowercase().replaceFirstChar { it.uppercase() }; role = Role.Button; onClick { onPause(); true } },
         contentAlignment = Alignment.CenterStart,
     ) {
-        T("SLIDE TO PAUSE", 13.sp, FontWeight.SemiBold, C.Muted, Modifier.fillMaxWidth().padding(start = height), align = TextAlign.Center, spacing = 1.5.sp, maxLines = 1)
+        T(text, 13.sp, FontWeight.SemiBold, C.Muted, Modifier.fillMaxWidth().padding(start = height), align = TextAlign.Center, spacing = 1.5.sp, maxLines = 1)
         Box(
             Modifier.padding(4.dp).offset { IntOffset(x.value.roundToInt(), 0) }.size(height - 8.dp)
                 .clip(CircleShape).background(C.Text)
@@ -495,12 +633,18 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
  * (the get-ready countdown runs first). Back returns to setup to change anything.
  */
 @Composable
-private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, onBack: () -> Unit) {
+private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, onBack: () -> Unit, video: VideoSetup? = null, camError: String? = null) {
     val color = workout.mode.color()
     val time = fmt(workout.totalSec ?: 0)
-    val hint = if (prepSec > 0) "${prepSec} s get-ready countdown first" else "Starts straight away"
+    val hint = camError ?: when {
+        video?.mode == FilmMode.COMPETITION -> "Recording starts when you tap · clock can't be paused"
+        video != null -> "Recording starts when you tap" + if (prepSec > 0) " · ${prepSec} s get-ready" else ""
+        prepSec > 0 -> "${prepSec} s get-ready countdown first"
+        else -> "Starts straight away"
+    }
+    // Filming: the camera shows through, so you can frame yourself before starting.
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()
+        Modifier.fillMaxSize().background(if (video != null) C.Bg.copy(alpha = 0.35f) else C.Bg).systemBarsPadding()
             .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Start", onClick = onStart),
     ) {
         val wide = maxWidth > maxHeight
@@ -571,7 +715,7 @@ private fun HideBarsWhen(hide: Boolean) {
 }
 
 @Composable
-private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit) {
+private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit, recording: Boolean = false) {
 
     @Composable
     fun Info() {
@@ -581,6 +725,7 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: 
         if (v.info.isNotBlank()) T(v.info, 22.sp, FontWeight.SemiBold, C.Text, align = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
         T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
+        if (recording) T("● Still recording: the video shows PAUSED", 14.sp, color = C.Danger, modifier = Modifier.padding(top = 6.dp))
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
@@ -662,7 +807,7 @@ private fun TimerEngine.blockTotal(): Long =
     workout.blocks.indices.sumOf { blockDurationMs(it) ?: 0L }
 
 @Composable
-private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit) {
+private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit, filmed: Boolean = false, saving: Boolean = false, saved: Uri? = null) {
     val r = remember { resultOf(e) }
     val color = e.workout.mode.color()
     Screen {
@@ -698,6 +843,26 @@ private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit) {
             } else {
                 Digits(r.big, fitSize(r.big, 320.dp, 80f), C.Text, FontWeight.Medium)
                 T(r.sub, 16.sp, color = C.Muted, align = TextAlign.Center)
+            }
+        }
+        if (filmed) {
+            val ctx = LocalContext.current
+            CardBox(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T(
+                            when { saving -> "Saving video…"; saved != null -> "Video saved"; else -> "Video couldn't be saved" },
+                            16.sp, FontWeight.SemiBold,
+                        )
+                        if (saved != null) T("Gallery › Movies › chalk", 14.sp, color = C.Muted)
+                    }
+                    if (saved != null) SecondaryButton("Share", {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("video/mp4")
+                            .putExtra(android.content.Intent.EXTRA_STREAM, saved)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        ctx.startActivity(android.content.Intent.createChooser(send, null))
+                    }, Modifier.width(110.dp), bg = C.Chip)
+                }
             }
         }
         PrimaryButton("Done", color, onDone, icon = null)

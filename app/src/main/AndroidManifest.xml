@@ -10,6 +10,12 @@
 
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Video mode only, asked the first time you tap "Film it". Videos stay on the phone (Movies/chalk). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
