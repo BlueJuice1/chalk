@@ -1,6 +1,8 @@
 # chalk.
 
-A simple workout timer for Android. For Time, AMRAP, EMOM, Tabata, and Mix (chain timers together).
+A simple workout timer for Android. For Time, AMRAP, EMOM (standard, alternating, Death by), Tabata (classic or your own intervals), Mix (chain timers together), Stopwatch and Countdown.
+
+The timer keeps running and beeping with the screen locked, and shows a notification while it runs. You can add a round or a lap from the notification.
 
 - No ads, no analytics, no trackers, no accounts.
 - Your workout log is stored on the phone only.
