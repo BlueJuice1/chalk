@@ -103,9 +103,9 @@ object Live {
     internal fun build(ctx: Context, s: LiveStatus): Notification {
         val open = PendingIntent.getActivity(
             ctx, 0,
+            // Back to the running timer: MainActivity is singleTask, so this never opens a second copy.
             Intent(ctx, MainActivity::class.java)
-                .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val small = RemoteViews(ctx.packageName, R.layout.notif_small)
