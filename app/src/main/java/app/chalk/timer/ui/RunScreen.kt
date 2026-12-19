@@ -123,6 +123,9 @@ private data class View(
 
 private fun ceilSec(ms: Long) = ((ms + 999) / 1000).toInt()
 
+/** m:ss.t, for the stopwatch. */
+private fun fmtTenths(ms: Long) = fmtMs(ms) + "." + (ms % 1000) / 100
+
 private fun viewFor(e: TimerEngine, now: Long): View {
     val seg = e.current ?: e.segments.last()
     val w = e.workout
@@ -213,9 +216,8 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             )
         }
         is StopwatchBlock -> {
-            val tenths = (el % 1000) / 100
             View(
-                fmtMs(el) + ".$tenths", top, "COUNTING UP", "", (el % 60_000L) / 60_000f, color, bg, track,
+                fmtTenths(el), top, "COUNTING UP", "", (el % 60_000L) / 60_000f, color, bg, track,
                 false, false, null, countsDown = false,
                 rounds = e.lapCount(seg.blockIndex), roundWord = "LAPS", roundLabel = "Lap",
             )
@@ -974,8 +976,9 @@ private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit, filmed: Boolean =
                             if (i > 0) Divider()
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 T("Lap ${i + 1}", 15.sp, color = C.Muted, modifier = Modifier.weight(1f))
-                                T(fmtMs(d), 18.sp, FontWeight.Medium)
-                                T(fmtMs(at), 14.sp, color = C.Faint, modifier = Modifier.width(72.dp), align = TextAlign.End)
+                                // Tenths, so the laps visibly add up to the running total.
+                                T(fmtTenths(d), 18.sp, FontWeight.Medium)
+                                T(fmtTenths(at), 14.sp, color = C.Faint, modifier = Modifier.width(84.dp), align = TextAlign.End)
                             }
                         }
                     }
