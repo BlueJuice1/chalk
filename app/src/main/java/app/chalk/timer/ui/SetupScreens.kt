@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,8 +33,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.chalk.timer.data.Store
+import app.chalk.timer.model.AltEmomBlock
 import app.chalk.timer.model.AmrapBlock
 import app.chalk.timer.model.Block
+import app.chalk.timer.model.CountdownBlock
+import app.chalk.timer.model.DeathByBlock
+import app.chalk.timer.model.Interval
+import app.chalk.timer.model.IntervalsBlock
 import app.chalk.timer.model.EmomBlock
 import app.chalk.timer.model.ForTimeBlock
 import app.chalk.timer.model.Mode
@@ -166,13 +172,14 @@ private fun RepeatSetup(
     restDefault: Int,
     onBack: () -> Unit,
     onStart: (Workout) -> Unit,
+    header: (@Composable ColumnScope.() -> Unit)? = null,
     single: @Composable ColumnScope.(Block, (Block) -> Unit) -> Unit,
 ) {
     // Coming back from the timer (Ready, then back): pick up exactly what was set, extras included.
     val items = remember { mutableStateListOf<Block>() }
     val rests = remember { mutableStateListOf<Int>() } // rests[i] comes after items[i]
     remember {
-        val from = initial?.takeIf { !it.isMix && it.mode == mode }
+        val from = initial?.takeIf { w -> !w.isMix && w.mode == mode && w.workBlocks.all { it::class == first::class } }
         if (from == null) items.add(first) else {
             var pending = 0
             for (b in from.blocks) {
@@ -205,6 +212,7 @@ private fun RepeatSetup(
         title = if (items.size > 1) "${items.size} × ${mode.title}" else mode.title,
     ) {
         if (items.size == 1) {
+            header?.invoke(this)
             single(items[0]) { items[0] = it }
         } else {
             CardBox(Modifier.fillMaxWidth()) {
@@ -297,9 +305,33 @@ fun SetupAmrap(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Wo
 
 // ---------------- EMOM ----------------
 
+private val emomTabs = listOf("standard" to "Standard", "alt" to "Alternating", "deathby" to "Death by")
+
 @Composable
 fun SetupEmom(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    RepeatSetup(store, Mode.EMOM, store.loadEmom(), initial, 60, onBack, onStart) { blk, set ->
+    var tab by remember {
+        mutableStateOf(
+            when (initial?.takeIf { !it.isMix }?.blocks?.firstOrNull()) {
+                is AltEmomBlock -> "alt"
+                is DeathByBlock -> "deathby"
+                is EmomBlock -> "standard"
+                else -> store.loadTab("emom", "standard")
+            },
+        )
+    }
+    val tabs: @Composable ColumnScope.() -> Unit = {
+        Tabs(emomTabs, tab, C.Emom) { tab = it; store.saveTab("emom", it) }
+    }
+    when (tab) {
+        "alt" -> SetupAltEmom(store, initial, tabs, onBack, onStart)
+        "deathby" -> SetupDeathBy(store, initial, tabs, onBack, onStart)
+        else -> SetupStandardEmom(store, initial, tabs, onBack, onStart)
+    }
+}
+
+@Composable
+private fun SetupStandardEmom(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    RepeatSetup(store, Mode.EMOM, store.loadEmom(), initial, 60, onBack, onStart, header = tabs) { blk, set ->
         val b = blk as EmomBlock
         TimeCard("Every", b.everySec, SEC_STEP, 10 * 60, { set(b.copy(everySec = it)) })
         CardBox(Modifier.fillMaxWidth()) {
@@ -315,12 +347,33 @@ fun SetupEmom(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Wor
 
 // ---------------- Tabata ----------------
 
+private val tabataTabs = listOf("tabata" to "Tabata", "custom" to "Custom")
+
 @Composable
-fun SetupTabata(store: Store, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+fun SetupTabata(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    var tab by remember {
+        mutableStateOf(
+            when (initial?.takeIf { !it.isMix }?.blocks?.firstOrNull()) {
+                is IntervalsBlock -> "custom"
+                is TabataBlock -> "tabata"
+                else -> store.loadTab("tabata", "tabata")
+            },
+        )
+    }
+    val tabs: @Composable ColumnScope.() -> Unit = {
+        Tabs(tabataTabs, tab, C.Tabata) { tab = it; store.saveTab("tabata", it) }
+    }
+    if (tab == "custom") SetupIntervals(store, initial, tabs, onBack, onStart)
+    else SetupClassicTabata(store, tabs, onBack, onStart)
+}
+
+@Composable
+private fun SetupClassicTabata(store: Store, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
     var b by remember { mutableStateOf(store.loadTabata()) }
     SetupFrame(Mode.TABATA, onBack, {
         store.saveBlock(b); onStart(Workout(listOf(b), false))
     }) {
+        tabs()
         CardBox(Modifier.fillMaxWidth(), radius = 20.dp) {
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 18.dp),
@@ -433,6 +486,7 @@ private fun BlockEditor(b: Block, set: (Block) -> Unit) {
         }
         is TabataBlock -> Box(Modifier.background(C.Card)) { Column { TabataFieldsInline(b) { set(it) } } }
         is RestBlock -> SmallTimeStepper("Rest", b.sec, SEC_STEP, 30 * 60, { set(b.copy(sec = it)) })
+        else -> {} // not offered in Mix
     }
 }
 
@@ -443,4 +497,236 @@ private fun TabataFieldsInline(b: TabataBlock, set: (TabataBlock) -> Unit) {
     SmallTimeStepper("Rest", b.restSec, 0, 600, { set(b.copy(restSec = it)) }, dot = C.Rest)
     Divider()
     SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
+}
+
+// ---------------- Tabs (EMOM: Standard / Alternating / Death by; Tabata: Tabata / Custom) ----------------
+
+@Composable
+private fun Tabs(options: List<Pair<String, String>>, selected: String, color: Color, onPick: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (key, label) ->
+            val on = key == selected
+            Box(
+                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(11.dp))
+                    .background(if (on) color else Color.Transparent)
+                    .tap(RoundedCornerShape(11.dp), label) { onPick(key) },
+                contentAlignment = Alignment.Center,
+            ) { T(label, 15.sp, FontWeight.SemiBold, if (on) C.Bg else C.Muted, maxLines = 1) }
+        }
+    }
+}
+
+/** One-line text box in the card style, with grey placeholder text. */
+@Composable
+private fun NameField(value: String, placeholder: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = { onChange(it.take(40)) },
+        singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = Poppins, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = C.Text),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(C.Text),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+        ),
+        modifier = modifier.heightIn(min = 48.dp),
+        decorationBox = { inner ->
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) T(placeholder, 17.sp, color = C.Faint, maxLines = 1)
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun AddRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().tap(RoundedCornerShape(16.dp), label, onClick).padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(26.dp).clip(RoundedCornerShape(13.dp)).background(C.Chip), contentAlignment = Alignment.Center) {
+            Icon(Icons.Plus, null, tint = C.Text, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        T(label, 16.sp, FontWeight.Medium, C.Muted)
+    }
+}
+
+@Composable
+private fun LetterBadge(letter: String, color: Color, size: androidx.compose.ui.unit.Dp = 32.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(color), contentAlignment = Alignment.Center) {
+        T(letter, 15.sp, FontWeight.Bold, C.Bg)
+    }
+}
+
+// ---------------- EMOM › Alternating ----------------
+
+private const val MAX_ALT = 6
+
+@Composable
+private fun SetupAltEmom(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    var b by remember { mutableStateOf(initial?.blocks?.firstOrNull() as? AltEmomBlock ?: store.loadAltEmom()) }
+    SetupFrame(Mode.EMOM, onBack, { store.saveBlock(b); onStart(Workout(listOf(b), false)) }) {
+        tabs()
+        CardBox(Modifier.fillMaxWidth()) {
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { b = b.copy(everySec = it) })
+            Divider()
+            SmallStepper("Rounds", "${b.rounds}", { b = b.copy(rounds = b.rounds.stepped(-1, 1, 99)) }, { b = b.copy(rounds = b.rounds.stepped(1, 1, 99)) })
+        }
+        Label("Each round in turn", modifier = Modifier.padding(top = 4.dp))
+        CardBox(Modifier.fillMaxWidth()) {
+            b.names.forEachIndexed { i, name ->
+                if (i > 0) Divider()
+                val letter = ('A' + i).toString()
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    LetterBadge(letter, C.Emom)
+                    NameField(name, "Name it (optional)", { v -> b = b.copy(names = b.names.toMutableList().also { it[i] = v }) }, Modifier.weight(1f))
+                    if (b.names.size > 2) SmallIcon(Icons.Close, "Remove $letter") {
+                        b = b.copy(names = b.names.toMutableList().also { it.removeAt(i) })
+                    } else Spacer(Modifier.width(40.dp))
+                }
+            }
+        }
+        if (b.names.size < MAX_ALT) AddRow("Add ${'A' + b.names.size}") { b = b.copy(names = b.names + "") }
+        val letters = b.names.indices.joinToString(" · ") { ('A' + it).toString() }
+        TotalLine("$letters in turn · ${b.rounds} rounds · Total ${fmt(b.everySec * b.rounds)}")
+    }
+}
+
+// ---------------- EMOM › Death by ----------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SetupDeathBy(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    var b by remember { mutableStateOf(initial?.blocks?.firstOrNull() as? DeathByBlock ?: store.loadDeathBy()) }
+    SetupFrame(Mode.EMOM, onBack, { store.saveBlock(b); onStart(Workout(listOf(b), false)) }) {
+        tabs()
+        CardBox(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("DEATH BY", 13.sp, FontWeight.SemiBold, C.Muted, spacing = 1.sp)
+                Spacer(Modifier.width(12.dp))
+                NameField(b.movement, "Movement (optional)", { b = b.copy(movement = it) }, Modifier.weight(1f))
+            }
+        }
+        CardBox(Modifier.fillMaxWidth()) {
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { b = b.copy(everySec = it) })
+            Divider()
+            SmallStepper(
+                "Start at", "${b.startReps}",
+                { b = b.copy(startReps = b.startReps.stepped(-1, 1, 50)) }, { b = b.copy(startReps = b.startReps.stepped(1, 1, 50)) },
+                sub = "Reps in round 1",
+            )
+            Divider()
+            SmallStepper(
+                "Add each round", "+${b.stepReps}",
+                { b = b.copy(stepReps = b.stepReps.stepped(-1, 1, 20)) }, { b = b.copy(stepReps = b.stepReps.stepped(1, 1, 20)) },
+                sub = "Reps added every round",
+            )
+        }
+        Label("How it goes", modifier = Modifier.padding(top = 4.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (r in 1..8) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(C.Card).padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    T("R$r", 10.sp, FontWeight.SemiBold, C.Faint, spacing = 1.sp)
+                    T("${b.reps(r)}", 16.sp, FontWeight.SemiBold, C.Emom)
+                }
+            }
+            Box(Modifier.height(44.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) { T("…", 16.sp, color = C.Faint) }
+        }
+        T(
+            "Runs until you can't finish the reps in time. Slide to stop when you fail: your score is the last full round.",
+            14.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+// ---------------- Tabata › Custom intervals ----------------
+
+private const val MAX_INTERVALS = 20
+
+@Composable
+private fun SetupIntervals(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    var b by remember { mutableStateOf(initial?.blocks?.firstOrNull() as? IntervalsBlock ?: store.loadIntervals()) }
+    var open by remember { mutableStateOf<Int?>(null) }
+    fun setItem(i: Int, v: Interval) { b = b.copy(items = b.items.toMutableList().also { it[i] = v }) }
+    SetupFrame(Mode.TABATA, onBack, { store.saveBlock(b); onStart(Workout(listOf(b), false)) }) {
+        tabs()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+            Label("Intervals", modifier = Modifier.weight(1f))
+            Label("Work · Rest")
+        }
+        CardBox(Modifier.fillMaxWidth()) {
+            b.items.forEachIndexed { i, it ->
+                if (i > 0) Divider()
+                Row(
+                    Modifier.fillMaxWidth().tap(RoundedCornerShape(0.dp), "Interval ${i + 1}, tap to change") { open = if (open == i) null else i }
+                        .padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(if (open == i) C.Tabata else C.Chip),
+                        contentAlignment = Alignment.Center,
+                    ) { T("${i + 1}", 14.sp, FontWeight.Bold, if (open == i) C.Bg else C.Muted) }
+                    Spacer(Modifier.weight(1f))
+                    T(fmt(it.workSec), 22.sp, FontWeight.Medium, C.Tabata, maxLines = 1)
+                    T("·", 18.sp, color = C.Faint)
+                    T(if (it.restSec == 0) "None" else fmt(it.restSec), 22.sp, FontWeight.Medium, C.Muted, maxLines = 1,
+                        modifier = Modifier.width(64.dp), align = androidx.compose.ui.text.style.TextAlign.End)
+                }
+                if (open == i) {
+                    Divider()
+                    SmallTimeStepper("Work", it.workSec, SEC_STEP, 600, { v -> setItem(i, it.copy(workSec = v)) }, dot = C.Tabata)
+                    Divider()
+                    SmallTimeStepper("Rest", it.restSec, 0, 600, { v -> setItem(i, it.copy(restSec = v)) }, dot = C.Rest, zeroText = "None")
+                    if (b.items.size > 1) {
+                        Divider()
+                        Row(
+                            Modifier.fillMaxWidth().tap(RoundedCornerShape(0.dp), "Remove interval ${i + 1}") {
+                                b = b.copy(items = b.items.toMutableList().also { l -> l.removeAt(i) }); open = null
+                            }.padding(vertical = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) { T("Remove interval ${i + 1}", 15.sp, FontWeight.SemiBold, C.Danger) }
+                    }
+                }
+            }
+        }
+        if (b.items.size < MAX_INTERVALS) AddRow("Add interval") {
+            b = b.copy(items = b.items + b.items.last()); open = b.items.lastIndex
+        }
+        CardBox(Modifier.fillMaxWidth()) {
+            SmallStepper(
+                "Repeat the list", "× ${b.repeats}",
+                { b = b.copy(repeats = b.repeats.stepped(-1, 1, 20)) }, { b = b.copy(repeats = b.repeats.stepped(1, 1, 20)) },
+            )
+        }
+        val n = b.items.size * b.repeats
+        TotalLine("$n interval" + (if (n == 1) "" else "s") + " · Total ${fmt(b.totalSec() ?: 0)}")
+    }
+}
+
+// ---------------- Countdown ----------------
+
+@Composable
+fun SetupCountdown(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Workout) -> Unit) {
+    var b by remember { mutableStateOf(initial?.blocks?.firstOrNull() as? CountdownBlock ?: store.loadCountdown()) }
+    SetupFrame(Mode.COUNTDOWN, onBack, { store.saveBlock(b); onStart(Workout(listOf(b), false)) }) {
+        TimeCard("Count down from", b.sec, SEC_STEP, 180 * 60, { b = b.copy(sec = it) })
+        T(
+            "Beeps at 3-2-1 and at zero, like the other timers. Good for a rest between pieces, a lift window or a row test.",
+            14.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
 }

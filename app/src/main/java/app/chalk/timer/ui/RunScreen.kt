@@ -54,7 +54,12 @@ import app.chalk.timer.engine.Phase
 import app.chalk.timer.engine.Segment
 import app.chalk.timer.engine.TimerEngine
 import app.chalk.timer.engine.TimerEvent
+import app.chalk.timer.model.AltEmomBlock
 import app.chalk.timer.model.AmrapBlock
+import app.chalk.timer.model.CountdownBlock
+import app.chalk.timer.model.DeathByBlock
+import app.chalk.timer.model.IntervalsBlock
+import app.chalk.timer.model.StopwatchBlock
 import app.chalk.timer.model.EmomBlock
 import app.chalk.timer.model.ForTimeBlock
 import app.chalk.timer.model.RestBlock
@@ -63,6 +68,8 @@ import app.chalk.timer.model.Workout
 import app.chalk.timer.model.fmt
 import app.chalk.timer.model.fmtMs
 import app.chalk.timer.model.headerDetail
+import app.chalk.timer.live.Live
+import app.chalk.timer.live.LiveStatus
 import app.chalk.timer.video.Filmer
 import app.chalk.timer.video.OverlaySnap
 import app.chalk.timer.video.VideoSetup
@@ -84,6 +91,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -103,6 +111,11 @@ private data class View(
     val segments: Pair<Int, Int>?, // (done, total) for EMOM/Tabata bars
     val countsDown: Boolean = true,
     val rounds: Int? = null, // AMRAP: rounds counted so far (shows the +1 round button)
+    val roundWord: String = "ROUNDS", // under the count ("LAPS" for the stopwatch)
+    val roundLabel: String = "+1 round", // on the big button ("Lap" for the stopwatch)
+    val badge: String? = null, // a big line above the clock: this round's movement, Death by reps
+    val slideStops: Boolean = false, // Death by: the slider ends the workout instead of pausing
+    val slideText: String = "SLIDE TO PAUSE",
 ) {
     /** How full the ring / bar is: time used, so it always fills clockwise / left to right. */
     val fill get() = if (countsDown) 1f - progress else progress
@@ -125,7 +138,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
     }
     val b = seg.block!!
     val mode = b.mode
-    val tabataLike = b is TabataBlock
+    val tabataLike = b is TabataBlock || b is IntervalsBlock
     val isRest = seg.phase == Phase.REST || seg.phase == Phase.SET_REST
     val color = if (isRest) C.Rest else mode.color()
     val bg = when {
@@ -166,6 +179,48 @@ private fun viewFor(e: TimerEngine, now: Long): View {
                 1f - frac, color, bg, track, false, false, Pair(done, seg.rounds),
             )
         }
+        is AltEmomBlock -> {
+            val name = b.names[b.slot(seg.round)].trim()
+            View(
+                fmt(ceilSec(rem)), top, "EVERY ${fmt(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
+                1f - frac, color, bg, track, false, false, Pair(seg.round - 1, seg.rounds),
+                badge = b.letter(seg.round) + if (name.isNotEmpty()) " · $name" else "",
+            )
+        }
+        is DeathByBlock -> {
+            val reps = b.reps(seg.round)
+            val what = b.movement.trim().ifEmpty { if (reps == 1) "rep" else "reps" }
+            View(
+                fmt(ceilSec(rem)), top, "ROUND ${seg.round}", if (seg.round > 1) "Last full round: ${seg.round - 1}" else "",
+                1f - frac, color, bg, track, false, false, null,
+                badge = "$reps $what", slideStops = true, slideText = "SLIDE WHEN YOU FAIL",
+            )
+        }
+        is IntervalsBlock -> {
+            val work = seg.phase == Phase.WORK
+            val rep = if (seg.sets > 1) " · ROUND ${seg.set}/${seg.sets}" else ""
+            val info = if (work) "Interval ${seg.round} of ${seg.rounds}" else {
+                val next = when {
+                    seg.round < seg.rounds -> b.items[seg.round]
+                    seg.set < seg.sets -> b.items[0]
+                    else -> null
+                }
+                next?.let { "Next: ${fmt(it.workSec)} work" } ?: "Last one done"
+            }
+            View(
+                fmt(ceilSec(rem)), top, (if (work) "WORK" else "REST") + rep, info,
+                1f - frac, color, bg, track, false, false, Pair(seg.round - (if (work) 1 else 0), seg.rounds),
+            )
+        }
+        is StopwatchBlock -> {
+            val tenths = (el % 1000) / 100
+            View(
+                fmtMs(el) + ".$tenths", top, "COUNTING UP", "", (el % 60_000L) / 60_000f, color, bg, track,
+                false, false, null, countsDown = false,
+                rounds = e.lapCount(seg.blockIndex), roundWord = "LAPS", roundLabel = "Lap",
+            )
+        }
+        is CountdownBlock -> View(fmt(ceilSec(rem)), top, "COUNTDOWN", "", 1f - frac, color, bg, track, false, false, null)
         is RestBlock -> {
             val next = w.blocks.getOrNull(seg.blockIndex + 1)
             val (t, info) = if (w.isRepeat && next != null) {
@@ -174,6 +229,33 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             View(fmt(ceilSec(rem)), t, "REST", info, 1f - frac, color, bg, track, false, false, null)
         }
     }
+}
+
+/** What the lock-screen notification shows for this moment of the workout. */
+private fun liveStatus(e: TimerEngine, v: View, now: Long, paused: Boolean, filming: Boolean): LiveStatus {
+    val countDown = v.countsDown && e.current?.durationMs != null
+    val base = if (countDown) now + (e.remainingInSegmentMs(now) ?: 0L) + 999 else now - e.elapsedInSegmentMs(now)
+    val neutral = v.color == C.Mix || v.color == C.Rest
+    val caption = when {
+        v.isPrep -> "GET READY"
+        v.badge != null -> v.caption + " · " + v.badge.uppercase()
+        else -> v.caption
+    }
+    return LiveStatus(
+        title = e.workout.header,
+        caption = if (paused) "PAUSED · $caption" else caption,
+        info = v.info,
+        digits = v.digits,
+        base = base,
+        countDown = countDown,
+        running = !paused,
+        progress = if (e.current?.durationMs != null) (v.fill * 1000).toInt().coerceIn(0, 1000) else -1,
+        rounds = v.rounds.takeIf { !v.isPrep },
+        roundWord = v.roundWord,
+        roundAction = if (v.rounds != null && !v.isPrep) (if (v.roundWord == "LAPS") "Lap" else "+1 round") else null,
+        filming = filming,
+        color = if (neutral) null else v.color.toArgb(),
+    )
 }
 
 /** Plays the beep / buzz for each engine event. Beeps only, no voice. */
@@ -251,14 +333,29 @@ fun RunScreen(
         }
     }
 
+    // The lock-screen notification goes away whenever this screen does.
+    DisposableEffect(Unit) { onDispose { Live.stop(context) } }
+
     LaunchedEffect(started) {
         if (!started) return@LaunchedEffect
         player.handle(engine.start(SystemClock.elapsedRealtime()), workout)
+        var lastKey: Any? = null
+        var lastPost = 0L
         while (!engine.finished) {
             delay(40)
             now = SystemClock.elapsedRealtime()
             if (!paused) player.handle(engine.update(now), workout)
+            if (engine.finished) break
+            // Keep the notification in step: at once on any change, otherwise every few seconds for the bar.
+            val v = viewFor(engine, now)
+            val key = listOf(engine.index, paused, v.rounds)
+            if (key != lastKey || now - lastPost > 5_000) {
+                Live.show(context, liveStatus(engine, v, now, paused, filmer != null))
+                lastKey = key
+                lastPost = now
+            }
         }
+        Live.stop(context)
         filmer?.stop()
         done = true
     }
@@ -280,6 +377,8 @@ fun RunScreen(
     fun stopAll() { engine.stop(SystemClock.elapsedRealtime()); paused = false }
     fun addRound() { engine.lap(SystemClock.elapsedRealtime()); now = SystemClock.elapsedRealtime() }
     fun undoRound() { engine.undoLap(); now = SystemClock.elapsedRealtime() }
+    // +1 round from the notification (AMRAP, and Lap on the stopwatch). Ignored while paused.
+    Live.onRound = { if (started && !paused && !engine.finished) addRound() }
     fun finishBlock() { player.handle(engine.endSegment(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
 
     BackHandler(enabled = !started) { onExit() }
@@ -306,7 +405,8 @@ fun RunScreen(
                     digits = v.digits,
                     line = when {
                         v.isPrep -> "GET READY"
-                        v.rounds != null -> if (v.rounds == 1) "1 round" else "${v.rounds} rounds"
+                        v.badge != null -> v.badge
+                        v.rounds != null -> v.rounds.toString() + " " + v.roundWord.lowercase()
                         else -> v.info
                     },
                     paused = paused,
@@ -335,10 +435,11 @@ fun RunScreen(
                             HideBarsWhen(wide)
                             // Slide to pause (no tap-anywhere, so a stray tap never pauses). During get-ready, X leaves.
                             val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
+                            val slide: () -> Unit = if (v.slideStops) ::stopAll else ::pause
                             if (wide) {
-                                WideLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
+                                WideLayout(v, muted, close, slide, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
                             } else {
-                                TallLayout(v, muted, close, ::pause, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
+                                TallLayout(v, muted, close, slide, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
                             }
                         }
                     }
@@ -465,6 +566,12 @@ private fun TallLayout(
     val chip = if (v.bg == C.TabataBg) C.TabataChip else C.Card
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         TopRow(v, muted, onClose, onSound, chip)
+        if (v.badge != null && !v.isPrep) {
+            Spacer(Modifier.height(16.dp))
+            Box(Modifier.clip(RoundedCornerShape(18.dp)).background(chip).padding(horizontal = 20.dp, vertical = 8.dp)) {
+                T(v.badge, 28.sp, FontWeight.SemiBold, v.color, maxLines = 1)
+            }
+        }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val ring = minOf(maxWidth, maxHeight - 8.dp)
             Ring(v.fill, v.color, v.track, ring, stroke = 12.dp) {
@@ -491,10 +598,10 @@ private fun TallLayout(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     T("$n", 40.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
-                    T("ROUNDS", 11.sp, FontWeight.SemiBold, C.Muted, spacing = 1.5.sp)
+                    T(v.roundWord, 11.sp, FontWeight.SemiBold, C.Muted, spacing = 1.5.sp)
                 }
                 Spacer(Modifier.width(12.dp))
-                RoundButton(v.color, onRound, onUndoRound, Modifier.weight(1f).height(76.dp), "+1 round")
+                RoundButton(v.color, onRound, onUndoRound, Modifier.weight(1f).height(76.dp), v.roundLabel)
             }
             T("Hold to undo", 12.sp, color = C.Faint, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(14.dp))
@@ -503,7 +610,7 @@ private fun TallLayout(
             SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 64.dp, bg = chip)
             Spacer(Modifier.height(12.dp))
         }
-        SlideToPause(onPause, chip, Modifier.fillMaxWidth(), height = 60.dp)
+        SlideToPause(onPause, chip, Modifier.fillMaxWidth(), height = 60.dp, text = v.slideText)
     }
 }
 
@@ -538,14 +645,18 @@ private fun WideLayout(
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.width(150.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     T("$n", 52.sp, FontWeight.SemiBold, C.Text, maxLines = 1)
-                    T("ROUNDS", 11.sp, FontWeight.SemiBold, C.Muted, spacing = 1.5.sp)
+                    T(v.roundWord, 11.sp, FontWeight.SemiBold, C.Muted, spacing = 1.5.sp)
                     Spacer(Modifier.height(10.dp))
-                    RoundButton(v.color, onRound, onUndoRound, Modifier.fillMaxWidth().height(110.dp), "+1")
+                    RoundButton(v.color, onRound, onUndoRound, Modifier.fillMaxWidth().height(110.dp), if (v.roundWord == "LAPS") "Lap" else "+1")
                     T("Hold to undo", 11.sp, color = C.Faint, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (v.badge != null && !v.isPrep) {
+                T(v.badge, 22.sp, FontWeight.SemiBold, v.color, maxLines = 1)
+                Spacer(Modifier.width(18.dp))
+            }
             if (v.info.isNotBlank()) {
                 T(v.info, 22.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
                 Spacer(Modifier.width(18.dp))
@@ -566,7 +677,7 @@ private fun WideLayout(
                     SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 48.dp, bg = chip)
                     Spacer(Modifier.width(12.dp))
                 }
-                SlideToPause(onPause, chip, Modifier.width(260.dp), height = 48.dp)
+                SlideToPause(onPause, chip, Modifier.width(260.dp), height = 48.dp, text = v.slideText)
             }
         }
     }
@@ -774,6 +885,18 @@ private fun resultOf(e: TimerEngine): Result {
         is EmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}")
         is TabataBlock -> Result("${e.completedWork(0)}/${b.rounds * b.sets}", "rounds · ${fmtMs(total)}")
         is RestBlock -> Result(fmtMs(total), "")
+        is AltEmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}")
+        is DeathByBlock -> {
+            val n = e.completedWork(0)
+            val what = b.movement.trim().ifEmpty { "reps" }
+            Result("$n", (if (n == 1) "full round" else "full rounds") + " · ${b.totalReps(n)} $what")
+        }
+        is IntervalsBlock -> Result("${e.completedWork(0)}/${b.items.size * b.repeats}", "intervals · ${fmtMs(total)}")
+        is StopwatchBlock -> {
+            val n = e.lapCount(0)
+            Result(fmtMs(e.blockDurationMs(0) ?: total), if (n == 0) "Stopwatch" else if (n == 1) "1 lap" else "$n laps")
+        }
+        is CountdownBlock -> Result(fmt(b.sec), "Countdown done")
     }
 }
 
@@ -841,6 +964,22 @@ private fun FinishedScreen(e: TimerEngine, onDone: () -> Unit, filmed: Boolean =
             } else {
                 Digits(r.big, fitSize(r.big, 320.dp, 80f), C.Text, FontWeight.Medium)
                 T(r.sub, 16.sp, color = C.Muted, align = TextAlign.Center)
+                val splits = remember { if (e.workout.blocks.first() is StopwatchBlock) e.splits(0) else emptyList() }
+                if (splits.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    CardBox(Modifier.fillMaxWidth()) {
+                        var at = 0L
+                        splits.forEachIndexed { i, d ->
+                            at += d
+                            if (i > 0) Divider()
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                T("Lap ${i + 1}", 15.sp, color = C.Muted, modifier = Modifier.weight(1f))
+                                T(fmtMs(d), 18.sp, FontWeight.Medium)
+                                T(fmtMs(at), 14.sp, color = C.Faint, modifier = Modifier.width(72.dp), align = TextAlign.End)
+                            }
+                        }
+                    }
+                }
             }
         }
         if (filmed) {

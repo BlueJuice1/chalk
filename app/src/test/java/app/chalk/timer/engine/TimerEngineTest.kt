@@ -1,6 +1,12 @@
 package app.chalk.timer.engine
 
+import app.chalk.timer.model.AltEmomBlock
 import app.chalk.timer.model.AmrapBlock
+import app.chalk.timer.model.CountdownBlock
+import app.chalk.timer.model.DeathByBlock
+import app.chalk.timer.model.Interval
+import app.chalk.timer.model.IntervalsBlock
+import app.chalk.timer.model.StopwatchBlock
 import app.chalk.timer.model.EmomBlock
 import app.chalk.timer.model.ForTimeBlock
 import app.chalk.timer.model.RestBlock
@@ -104,5 +110,68 @@ class VersionTest {
         org.junit.Assert.assertFalse(u.isNewer("1.0.0", "1.0.0"))
         org.junit.Assert.assertFalse(u.isNewer("0.9.0", "1.0.0"))
         org.junit.Assert.assertTrue(u.isNewer("1.0.0", "0.0.0-dev"))
+    }
+
+    @Test fun alternatingEmomCyclesThroughMovements() {
+        val b = AltEmomBlock(60, 7, listOf("Row", "", "Burpees"))
+        assertEquals(listOf("A", "B", "C", "A", "B", "C", "A"), (1..7).map { b.letter(it) })
+        assertEquals("Row", b.label(4))
+        assertEquals("Round B", b.label(2))
+        assertEquals(7, buildTimeline(Workout(listOf(b), false), 0).size)
+        assertEquals(420, b.totalSec())
+    }
+
+    @Test fun deathByLaddersUpUntilStopped() {
+        val b = DeathByBlock(60, startReps = 2, stepReps = 2, movement = "Thrusters")
+        assertEquals(listOf(2, 4, 6), (1..3).map { b.reps(it) })
+        assertEquals(12, b.totalReps(3))
+        val e = TimerEngine(Workout(listOf(b), false), prepSec = 0)
+        e.start(0)
+        e.update(3 * 60_000L + 20_000)
+        assertEquals(4, e.current!!.round)
+        e.stop(3 * 60_000L + 20_000)
+        assertTrue(e.finished)
+        assertEquals(3, e.completedWork(0))
+    }
+
+    @Test fun customIntervalsRunEachWorkAndRestInTurn() {
+        val b = IntervalsBlock(listOf(Interval(40, 20), Interval(30, 0)), repeats = 2)
+        assertEquals(180, b.totalSec())
+        val t = buildTimeline(Workout(listOf(b), false), 0)
+        assertEquals(listOf(Phase.WORK, Phase.REST, Phase.WORK, Phase.WORK, Phase.REST, Phase.WORK), t.map { it.phase })
+        assertEquals(listOf(40_000L, 20_000L, 30_000L, 40_000L, 20_000L, 30_000L), t.map { it.durationMs })
+        assertEquals(listOf(1, 1, 2, 1, 1, 2), t.map { it.round })
+        assertEquals(listOf(1, 1, 1, 2, 2, 2), t.map { it.set })
+        val e = TimerEngine(Workout(listOf(b), false), prepSec = 0)
+        e.start(0)
+        val ev = e.update(180_000)
+        assertTrue(ev.contains(TimerEvent.Finished))
+        assertEquals(4, e.completedWork(0))
+    }
+
+    @Test fun stopwatchRunsUntilStoppedAndKeepsLaps() {
+        val e = TimerEngine(Workout(listOf(StopwatchBlock), false), prepSec = 0)
+        e.start(0)
+        e.update(10 * 60 * 60_000L)
+        assertTrue(!e.finished)
+        e.lap(65_000)
+        e.lap(130_500)
+        assertEquals(listOf(65_000L, 65_500L), e.splits(0))
+        assertEquals(null, Workout(listOf(StopwatchBlock), false).totalSec)
+    }
+
+    @Test fun countdownHasNoHalfwayCall() {
+        val e = TimerEngine(Workout(listOf(CountdownBlock(10 * 60)), false), prepSec = 0)
+        e.start(0)
+        val ev = (1..600).flatMap { e.update(it * 1000L) }
+        assertTrue(ev.none { it == TimerEvent.Halfway || it == TimerEvent.OneMinuteLeft })
+        assertTrue(ev.contains(TimerEvent.Finished))
+    }
+
+    @Test fun headersForNewTimers() {
+        assertEquals("DEATH BY THRUSTERS", Workout(listOf(DeathByBlock(60, 1, 1, "Thrusters")), false).header)
+        assertEquals("STOPWATCH", Workout(listOf(StopwatchBlock), false).header)
+        assertEquals("INTERVALS · 3:00", Workout(listOf(IntervalsBlock(listOf(Interval(60, 30)), 2)), false).header)
+        assertEquals("COUNTDOWN · 3:00", Workout(listOf(CountdownBlock(180)), false).header)
     }
 }

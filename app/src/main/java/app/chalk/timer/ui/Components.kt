@@ -96,6 +96,8 @@ object Icons {
         stroke = 1.8f,
     )
     val Shield = icon("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "M9 12l2 2 4-4")
+    val Stopwatch = icon("M12 6a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z", "M12 10v3.5l2 1.5", "M10 2.5h4", "M18.5 6l1.5-1.5", stroke = 2f)
+    val Hourglass = icon("M6 3h12", "M6 21h12", "M7 3c0 5 10 5 10 9s-10 4-10 9", "M17 3c0 5-10 5-10 9s10 4 10 9", stroke = 2f)
     val ModeForTime = icon("M12 7v5l3 2", "M12 5a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M10 2h4", stroke = 2.2f)
     val ModeAmrap = icon("M21 12a9 9 0 1 1-3-6.7", "M21 4v5h-5", stroke = 2.2f)
     // EMOM: clock with a repeat arrow. Tabata: heart-rate trace with even spikes and dips.

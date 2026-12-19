@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import app.chalk.timer.cues.Cues
 import app.chalk.timer.data.Store
 import app.chalk.timer.model.Mode
+import app.chalk.timer.model.StopwatchBlock
 import app.chalk.timer.model.Workout
 import app.chalk.timer.ui.ChalkTheme
 import app.chalk.timer.ui.HomeScreen
@@ -20,6 +21,7 @@ import app.chalk.timer.ui.MixBuilder
 import app.chalk.timer.ui.RunScreen
 import app.chalk.timer.ui.SettingsScreen
 import app.chalk.timer.ui.SetupAmrap
+import app.chalk.timer.ui.SetupCountdown
 import app.chalk.timer.ui.SetupEmom
 import app.chalk.timer.ui.SetupForTime
 import app.chalk.timer.ui.SetupTabata
@@ -73,24 +75,42 @@ private fun App(store: Store, cues: Cues) {
 
     BackHandler(enabled = route !is Route.Home && route !is Route.Run) { route = Route.Home }
 
+    // Android 13+: ask once, before the first workout, to show the running clock as a notification.
+    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) {}
+    val onRun = route is Route.Run
+    androidx.compose.runtime.LaunchedEffect(onRun) {
+        if (onRun && android.os.Build.VERSION.SDK_INT >= 33 && !store.askedNotifications &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            store.askedNotifications = true
+            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     CompositionLocalProvider(LocalFilm provides film) {
     when (val r = route) {
         Route.Home -> HomeScreen(
             onMode = { route = Route.Setup(it) },
+            onStopwatch = { route = Route.Run(Workout(listOf(StopwatchBlock), false), Mode.STOPWATCH, film.on) },
             onSettings = { route = Route.Settings },
         )
         is Route.Setup -> when (r.mode) {
             Mode.FOR_TIME -> SetupForTime(store, r.last, home, start(r.mode))
             Mode.AMRAP -> SetupAmrap(store, r.last, home, start(r.mode))
             Mode.EMOM -> SetupEmom(store, r.last, home, start(r.mode))
-            Mode.TABATA -> SetupTabata(store, home, start(r.mode))
-            Mode.MIX, Mode.REST -> MixBuilder(store, r.last, home, start(Mode.MIX))
+            Mode.TABATA -> SetupTabata(store, r.last, home, start(r.mode))
+            Mode.COUNTDOWN -> SetupCountdown(store, r.last, home, start(r.mode))
+            Mode.MIX, Mode.REST, Mode.STOPWATCH -> MixBuilder(store, r.last, home, start(Mode.MIX))
         }
         is Route.Run -> RunScreen(
             workout = r.workout,
             settings = settings,
             cues = cues,
-            onExit = { route = Route.Setup(r.from, r.workout) },
+            // Stopwatch has no setup screen: back from it goes home.
+            onExit = { route = if (r.from == Mode.STOPWATCH) Route.Home else Route.Setup(r.from, r.workout) },
             onCancel = home,
             video = r.video,
             onFilmingStarted = { film.on = null }, // filming is per workout: off again for the next one

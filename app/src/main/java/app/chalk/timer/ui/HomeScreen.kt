@@ -32,8 +32,8 @@ private data class ModeCard(val mode: Mode, val icon: ImageVector, val line: Str
 private val cards = listOf(
     ModeCard(Mode.FOR_TIME, Icons.ModeForTime, "Count up, as fast as you can"),
     ModeCard(Mode.AMRAP, Icons.ModeAmrap, "As many rounds as possible"),
-    ModeCard(Mode.EMOM, Icons.ModeEmom, "Every minute on the minute"),
-    ModeCard(Mode.TABATA, Icons.ModeTabata, "Work and rest intervals"),
+    ModeCard(Mode.EMOM, Icons.ModeEmom, "Every minute, alternating, Death by"),
+    ModeCard(Mode.TABATA, Icons.ModeTabata, "Tabata or your own intervals"),
     ModeCard(Mode.MIX, Icons.ModeMix, "Chain timers together"),
 )
 
@@ -50,14 +50,17 @@ fun Wordmark(size: Int = 34) {
 }
 
 @Composable
-fun HomeScreen(onMode: (Mode) -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(onMode: (Mode) -> Unit, onStopwatch: () -> Unit, onSettings: () -> Unit) {
     Screen {
         Box(Modifier.fillMaxSize()) {
             // The timer buttons sit on the screen's midline; the logo floats just above them.
             Layout(
                 content = {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Wordmark(84) }
-                    ModeList(onMode)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ModeList(onMode)
+                        ToolRow(onStopwatch) { onMode(Mode.COUNTDOWN) }
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
             ) { measurables, c ->
@@ -100,5 +103,28 @@ private fun ModeList(onMode: (Mode) -> Unit) {
                 Icon(Icons.Chevron, null, tint = C.Faint, modifier = Modifier.size(20.dp))
             }
         }
+    }
+}
+
+/** Two quick tools under the timers: Stopwatch (no setup) and Countdown. */
+@Composable
+private fun ToolRow(onStopwatch: () -> Unit, onCountdown: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ToolButton("Stopwatch", Icons.Stopwatch, Modifier.weight(1f), onStopwatch)
+        ToolButton("Countdown", Icons.Hourglass, Modifier.weight(1f), onCountdown)
+    }
+}
+
+@Composable
+private fun ToolButton(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(18.dp)).background(C.Card)
+            .tap(RoundedCornerShape(18.dp), label, onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, null, tint = C.Mix, modifier = Modifier.size(22.dp))
+        T(label, 16.sp, FontWeight.SemiBold, maxLines = 1)
     }
 }

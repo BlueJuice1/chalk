@@ -45,6 +45,7 @@ fun Mode.color(): Color = when (this) {
     Mode.TABATA -> C.Tabata
     Mode.MIX -> C.Mix
     Mode.REST -> C.Rest
+    Mode.STOPWATCH, Mode.COUNTDOWN -> C.Mix
 }
 
 val Poppins = FontFamily(

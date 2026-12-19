@@ -9,6 +9,8 @@ enum class Mode(val title: String, val tag: String) {
     TABATA("Tabata", "TABATA"),
     MIX("Mix", "MIX"),
     REST("Rest", "REST"),
+    STOPWATCH("Stopwatch", "STOPWATCH"),
+    COUNTDOWN("Countdown", "COUNTDOWN"),
 }
 
 /** One timer in a workout. A plain workout has one block; a Mix has several. */
@@ -40,6 +42,44 @@ data class TabataBlock(
 
 data class RestBlock(val sec: Int) : Block {
     override val mode get() = Mode.REST
+}
+
+/** EMOM where each round is the next movement in turn: A, B, C, A, B, C… Blank names show their letter. */
+data class AltEmomBlock(val everySec: Int, val rounds: Int, val names: List<String>) : Block {
+    override val mode get() = Mode.EMOM
+    fun slot(round: Int): Int = (round - 1) % names.size
+    fun letter(round: Int): String = ('A' + slot(round)).toString()
+    fun label(round: Int): String = names[slot(round)].trim().ifEmpty { "Round ${letter(round)}" }
+}
+
+/**
+ * Death by: every [everySec], [startReps] reps, then [stepReps] more each round, until you can't
+ * finish them in time. It runs until you stop it (up to [MAX_ROUNDS]).
+ */
+data class DeathByBlock(val everySec: Int, val startReps: Int, val stepReps: Int, val movement: String) : Block {
+    override val mode get() = Mode.EMOM
+    fun reps(round: Int): Int = startReps + (round - 1) * stepReps
+    /** Reps done over the first [rounds] full rounds. */
+    fun totalReps(rounds: Int): Int = (1..rounds).sumOf { reps(it) }
+    companion object { const val MAX_ROUNDS = 99 }
+}
+
+/** One custom interval: [workSec] of work then [restSec] of rest (rest may be 0). */
+data class Interval(val workSec: Int, val restSec: Int)
+
+/** Your own intervals, each with its own work and rest, the whole list done [repeats] times. */
+data class IntervalsBlock(val items: List<Interval>, val repeats: Int) : Block {
+    override val mode get() = Mode.TABATA
+}
+
+/** Counts up with laps until you stop it. */
+data object StopwatchBlock : Block {
+    override val mode get() = Mode.STOPWATCH
+}
+
+/** A single count-down. */
+data class CountdownBlock(val sec: Int) : Block {
+    override val mode get() = Mode.COUNTDOWN
 }
 
 /**
@@ -74,7 +114,13 @@ data class Workout(val blocks: List<Block>, val isMix: Boolean) {
             "${workBlocks.size} × ${mode.tag}" + (totalSec?.let { " · " + fmt(it) } ?: "")
         } else {
             val b = blocks.first()
-            b.mode.tag + " · " + b.headerDetail()
+            val d = b.headerDetail()
+            when {
+                b is DeathByBlock -> d
+                b is IntervalsBlock -> "INTERVALS · " + fmt(b.totalSec() ?: 0)
+                d.isEmpty() -> b.mode.tag
+                else -> b.mode.tag + " · " + d
+            }
         }
 
     val detail: String
@@ -87,6 +133,11 @@ fun Block.totalSec(): Int? = when (this) {
     is EmomBlock -> everySec * rounds
     is TabataBlock -> sets * rounds * (workSec + restSec) + (sets - 1) * setRestSec
     is RestBlock -> sec
+    is AltEmomBlock -> everySec * rounds
+    is DeathByBlock -> null
+    is IntervalsBlock -> repeats * items.sumOf { it.workSec + it.restSec }
+    is StopwatchBlock -> null
+    is CountdownBlock -> sec
 }
 
 fun Block.describe(): String = when (this) {
@@ -95,6 +146,11 @@ fun Block.describe(): String = when (this) {
     is EmomBlock -> "${fmt(everySec)} × $rounds"
     is TabataBlock -> "$workSec/$restSec × $rounds" + if (sets > 1) " × $sets sets" else ""
     is RestBlock -> "Rest"
+    is AltEmomBlock -> "${fmt(everySec)} × $rounds · " + names.indices.joinToString("/") { ('A' + it).toString() }
+    is DeathByBlock -> "Death by" + (movement.trim().takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
+    is IntervalsBlock -> "${items.size} intervals" + if (repeats > 1) " × $repeats" else ""
+    is StopwatchBlock -> "Stopwatch"
+    is CountdownBlock -> fmt(sec)
 }
 
 fun Block.headerDetail(): String = when (this) {
@@ -103,6 +159,11 @@ fun Block.headerDetail(): String = when (this) {
     is EmomBlock -> "${fmt(everySec)} × $rounds"
     is TabataBlock -> "$workSec/$restSec × $rounds" + if (sets > 1) " × $sets" else ""
     is RestBlock -> fmt(sec)
+    is AltEmomBlock -> "${fmt(everySec)} × $rounds"
+    is DeathByBlock -> "DEATH BY" + (movement.trim().takeIf { it.isNotEmpty() }?.let { " " + it.uppercase() } ?: "")
+    is IntervalsBlock -> "${items.size} INTERVALS" + if (repeats > 1) " × $repeats" else ""
+    is StopwatchBlock -> ""
+    is CountdownBlock -> fmt(sec)
 }
 
 /** m:ss, or h:mm:ss for an hour or more. */

@@ -1,7 +1,12 @@
 package app.chalk.timer.engine
 
+import app.chalk.timer.model.AltEmomBlock
 import app.chalk.timer.model.AmrapBlock
 import app.chalk.timer.model.Block
+import app.chalk.timer.model.CountdownBlock
+import app.chalk.timer.model.DeathByBlock
+import app.chalk.timer.model.IntervalsBlock
+import app.chalk.timer.model.StopwatchBlock
 import app.chalk.timer.model.EmomBlock
 import app.chalk.timer.model.ForTimeBlock
 import app.chalk.timer.model.RestBlock
@@ -43,6 +48,19 @@ fun buildTimeline(workout: Workout, prepSec: Int): List<Segment> {
                 }
             }
             is RestBlock -> out += Segment(i, b, Phase.REST, b.sec * 1000L, 1, 1)
+            is AltEmomBlock -> for (r in 1..b.rounds) out += Segment(i, b, Phase.WORK, b.everySec * 1000L, r, b.rounds)
+            is DeathByBlock -> for (r in 1..DeathByBlock.MAX_ROUNDS) {
+                out += Segment(i, b, Phase.WORK, b.everySec * 1000L, r, DeathByBlock.MAX_ROUNDS)
+            }
+            // round = which interval in the list, set = which time through the list.
+            is IntervalsBlock -> for (s in 1..b.repeats) {
+                b.items.forEachIndexed { k, it ->
+                    out += Segment(i, b, Phase.WORK, it.workSec * 1000L, k + 1, b.items.size, s, b.repeats)
+                    if (it.restSec > 0) out += Segment(i, b, Phase.REST, it.restSec * 1000L, k + 1, b.items.size, s, b.repeats)
+                }
+            }
+            is StopwatchBlock -> out += Segment(i, b, Phase.WORK, null, 1, 1)
+            is CountdownBlock -> out += Segment(i, b, Phase.WORK, b.sec * 1000L, 1, 1)
         }
     }
     return out
@@ -223,7 +241,7 @@ class TimerEngine(val workout: Workout, prepSec: Int) {
             events += TimerEvent.CountdownTick(secLeft, seg)
         }
         // Halfway and one-minute calls for long single segments (AMRAP, capped For Time, rests).
-        if (seg.phase == Phase.WORK && dur >= 4 * 60_000L) {
+        if (seg.phase == Phase.WORK && dur >= 4 * 60_000L && seg.block !is CountdownBlock) {
             if (!halfwayFired && remaining <= dur / 2) {
                 halfwayFired = true
                 events += TimerEvent.Halfway
