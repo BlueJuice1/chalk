@@ -730,6 +730,9 @@ private fun RoundButton(color: Color, onRound: () -> Unit, onUndo: () -> Unit, m
 /** Drag the knob all the way right to pause. A short or accidental drag springs back. */
 @Composable
 private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, height: Dp, text: String = "SLIDE TO PAUSE") {
+    // The drag handler outlives recompositions: always call what the slider does now
+    // (Death by → rest: "you failed" becomes "pause"), not what it did when the drag handler was set up.
+    val action by androidx.compose.runtime.rememberUpdatedState(onPause)
     val scope = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
     var widthPx by remember { mutableStateOf(0) }
@@ -739,7 +742,7 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
     Box(
         modifier.height(height).clip(RoundedCornerShape(50)).background(track)
             .onSizeChanged { widthPx = it.width }
-            .semantics { contentDescription = text.lowercase().replaceFirstChar { it.uppercase() }; role = Role.Button; onClick { onPause(); true } },
+            .semantics { contentDescription = text.lowercase().replaceFirstChar { it.uppercase() }; role = Role.Button; onClick { action(); true } },
         contentAlignment = Alignment.CenterStart,
     ) {
         T(text, 13.sp, FontWeight.SemiBold, C.Muted, Modifier.fillMaxWidth().padding(start = height), align = TextAlign.Center, spacing = 1.5.sp, maxLines = 1)
@@ -750,7 +753,7 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             scope.launch {
-                                if (x.value > maxX * 0.85f) { x.snapTo(0f); onPause() } else x.animateTo(0f)
+                                if (x.value > maxX * 0.85f) { x.snapTo(0f); action() } else x.animateTo(0f)
                             }
                         },
                         onDragCancel = { scope.launch { x.animateTo(0f) } },
