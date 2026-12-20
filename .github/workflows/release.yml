@@ -28,7 +28,8 @@ jobs:
           else
             echo "CHALK_VERSION_NAME=0.0.0-dev" >> "$GITHUB_ENV"
           fi
-          echo "CHALK_VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          # +100: keeps every release above the test builds that were put on phones by hand (up to 99).
+          echo "CHALK_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
