@@ -849,8 +849,11 @@ private fun WaitingScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 T(hint, 15.sp, color = C.Muted)
-                Spacer(Modifier.height(6.dp))
-                T("‹ to change settings", 14.sp, color = C.Faint)
+                // Stopwatch / Countdown: the corner switch is the only setting here, so no hint needed.
+                if (prepSwitch == null) {
+                    Spacer(Modifier.height(6.dp))
+                    T("‹ to change settings", 14.sp, color = C.Faint)
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }
