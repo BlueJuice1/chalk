@@ -155,6 +155,8 @@ private fun itemText(b: Block): Pair<String, String> = when (b) {
     is ForTimeBlock -> (b.capSec?.let { fmt(it) } ?: "No cap") to (if (b.capSec != null) "cap" else "")
     is AmrapBlock -> fmt(b.capSec) to ""
     is EmomBlock -> fmt(b.everySec) to "× ${b.rounds} rounds"
+    is AltEmomBlock -> fmt(b.everySec) to "× ${b.rounds} · " + b.names.indices.joinToString("/") { ('A' + it).toString() }
+    is DeathByBlock -> fmt(b.everySec) to (b.movement.trim().ifEmpty { "Death by" } + " · ${b.startReps} +${b.stepReps}")
     else -> b.describe() to ""
 }
 
@@ -446,10 +448,12 @@ fun MixBuilder(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Wo
         Label("Add a block", modifier = Modifier.padding(top = 6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
-                ForTimeBlock(5 * 60, 1), AmrapBlock(10 * 60), EmomBlock(60, 10),
-                TabataBlock(20, 10, 8, 1, 60), RestBlock(120),
-            ).forEach { nb ->
-                Chip("+ " + nb.mode.title, false, nb.mode.color()) {
+                "For Time" to ForTimeBlock(5 * 60, 1), "AMRAP" to AmrapBlock(10 * 60), "EMOM" to EmomBlock(60, 10),
+                "Alternating" to AltEmomBlock(60, 12, listOf("", "", "")),
+                "Death by" to DeathByBlock(60, 1, 1, ""),
+                "Tabata" to TabataBlock(20, 10, 8, 1, 60), "Rest" to RestBlock(120),
+            ).forEach { (name, nb) ->
+                Chip("+ $name", false, nb.mode.color()) {
                     blocks.add(nb); open = blocks.lastIndex
                 }
             }
@@ -486,6 +490,22 @@ private fun BlockEditor(b: Block, set: (Block) -> Unit) {
         }
         is TabataBlock -> Box(Modifier.background(C.Card)) { Column { TabataFieldsInline(b) { set(it) } } }
         is RestBlock -> SmallTimeStepper("Rest", b.sec, SEC_STEP, 30 * 60, { set(b.copy(sec = it)) })
+        is AltEmomBlock -> {
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
+            Divider()
+            SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
+            Divider()
+            AltNames(b, set)
+            if (b.names.size < MAX_ALT) {
+                Divider()
+                AddRow("Add ${'A' + b.names.size}") { set(b.copy(names = b.names + "")) }
+            }
+        }
+        is DeathByBlock -> {
+            DeathByMovement(b, set)
+            Divider()
+            DeathByFields(b, set)
+        }
         else -> {} // not offered in Mix
     }
 }
@@ -570,35 +590,38 @@ private const val MAX_ALT = 6
 
 @Composable
 private fun SetupAltEmom(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    var b by remember { mutableStateOf(initial?.blocks?.firstOrNull() as? AltEmomBlock ?: store.loadAltEmom()) }
-    SetupFrame(Mode.EMOM, onBack, { store.saveBlock(b); onStart(Workout(listOf(b), false)) }) {
-        tabs()
+    RepeatSetup(store, Mode.EMOM, store.loadAltEmom(), initial, 60, onBack, onStart, header = tabs) { blk, set ->
+        val b = blk as AltEmomBlock
         CardBox(Modifier.fillMaxWidth()) {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { b = b.copy(everySec = it) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
             Divider()
-            SmallStepper("Rounds", "${b.rounds}", { b = b.copy(rounds = b.rounds.stepped(-1, 1, 99)) }, { b = b.copy(rounds = b.rounds.stepped(1, 1, 99)) })
+            SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
         Label("Each round in turn", modifier = Modifier.padding(top = 4.dp))
-        CardBox(Modifier.fillMaxWidth()) {
-            b.names.forEachIndexed { i, name ->
-                if (i > 0) Divider()
-                val letter = ('A' + i).toString()
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    LetterBadge(letter, C.Emom)
-                    NameField(name, "Name it (optional)", { v -> b = b.copy(names = b.names.toMutableList().also { it[i] = v }) }, Modifier.weight(1f))
-                    if (b.names.size > 2) SmallIcon(Icons.Close, "Remove $letter") {
-                        b = b.copy(names = b.names.toMutableList().also { it.removeAt(i) })
-                    } else Spacer(Modifier.width(40.dp))
-                }
-            }
-        }
-        if (b.names.size < MAX_ALT) AddRow("Add ${'A' + b.names.size}") { b = b.copy(names = b.names + "") }
+        CardBox(Modifier.fillMaxWidth()) { AltNames(b, set) }
+        if (b.names.size < MAX_ALT) AddRow("Add ${'A' + b.names.size}") { set(b.copy(names = b.names + "")) }
         val letters = b.names.indices.joinToString(" · ") { ('A' + it).toString() }
         TotalLine("$letters in turn · ${b.rounds} rounds · Total ${fmt(b.everySec * b.rounds)}")
+    }
+}
+
+/** The A, B, C… name rows of an alternating EMOM, each with a remove button while there are more than two. */
+@Composable
+private fun AltNames(b: AltEmomBlock, set: (Block) -> Unit) {
+    b.names.forEachIndexed { i, name ->
+        if (i > 0) Divider()
+        val letter = ('A' + i).toString()
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LetterBadge(letter, C.Emom)
+            NameField(name, "Name it (optional)", { v -> set(b.copy(names = b.names.toMutableList().also { it[i] = v })) }, Modifier.weight(1f))
+            if (b.names.size > 2) SmallIcon(Icons.Close, "Remove $letter") {
+                set(b.copy(names = b.names.toMutableList().also { it.removeAt(i) }))
+            } else Spacer(Modifier.width(40.dp))
+        }
     }
 }
 
@@ -607,31 +630,10 @@ private fun SetupAltEmom(store: Store, initial: Workout?, tabs: @Composable Colu
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetupDeathBy(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
-    var b by remember { mutableStateOf(initial?.blocks?.firstOrNull() as? DeathByBlock ?: store.loadDeathBy()) }
-    SetupFrame(Mode.EMOM, onBack, { store.saveBlock(b); onStart(Workout(listOf(b), false)) }) {
-        tabs()
-        CardBox(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                T("DEATH BY", 13.sp, FontWeight.SemiBold, C.Muted, spacing = 1.sp)
-                Spacer(Modifier.width(12.dp))
-                NameField(b.movement, "Movement (optional)", { b = b.copy(movement = it) }, Modifier.weight(1f))
-            }
-        }
-        CardBox(Modifier.fillMaxWidth()) {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { b = b.copy(everySec = it) })
-            Divider()
-            SmallStepper(
-                "Start at", "${b.startReps}",
-                { b = b.copy(startReps = b.startReps.stepped(-1, 1, 50)) }, { b = b.copy(startReps = b.startReps.stepped(1, 1, 50)) },
-                sub = "Reps in round 1",
-            )
-            Divider()
-            SmallStepper(
-                "Add each round", "+${b.stepReps}",
-                { b = b.copy(stepReps = b.stepReps.stepped(-1, 1, 20)) }, { b = b.copy(stepReps = b.stepReps.stepped(1, 1, 20)) },
-                sub = "Reps added every round",
-            )
-        }
+    RepeatSetup(store, Mode.EMOM, store.loadDeathBy(), initial, 120, onBack, onStart, header = tabs) { blk, set ->
+        val b = blk as DeathByBlock
+        CardBox(Modifier.fillMaxWidth()) { DeathByMovement(b, set) }
+        CardBox(Modifier.fillMaxWidth()) { DeathByFields(b, set) }
         Label("How it goes", modifier = Modifier.padding(top = 4.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (r in 1..8) {
@@ -646,10 +648,36 @@ private fun SetupDeathBy(store: Store, initial: Workout?, tabs: @Composable Colu
             Box(Modifier.height(44.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) { T("…", 16.sp, color = C.Faint) }
         }
         T(
-            "Runs until you can't finish the reps in time. Slide to stop when you fail: your score is the last full round.",
+            "Runs until you can't finish the reps in time. Slide when you fail: your score is the last full round.",
             14.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
         )
     }
+}
+
+@Composable
+private fun DeathByMovement(b: DeathByBlock, set: (Block) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        T("DEATH BY", 13.sp, FontWeight.SemiBold, C.Muted, spacing = 1.sp)
+        Spacer(Modifier.width(12.dp))
+        NameField(b.movement, "Movement (optional)", { set(b.copy(movement = it)) }, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun DeathByFields(b: DeathByBlock, set: (Block) -> Unit) {
+    SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
+    Divider()
+    SmallStepper(
+        "Start at", "${b.startReps}",
+        { set(b.copy(startReps = b.startReps.stepped(-1, 1, 50))) }, { set(b.copy(startReps = b.startReps.stepped(1, 1, 50))) },
+        sub = "Reps in round 1",
+    )
+    Divider()
+    SmallStepper(
+        "Add each round", "+${b.stepReps}",
+        { set(b.copy(stepReps = b.stepReps.stepped(-1, 1, 20))) }, { set(b.copy(stepReps = b.stepReps.stepped(1, 1, 20))) },
+        sub = "Reps added every round",
+    )
 }
 
 // ---------------- Tabata › Custom intervals ----------------

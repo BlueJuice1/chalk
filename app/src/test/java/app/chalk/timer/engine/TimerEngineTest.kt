@@ -174,4 +174,30 @@ class VersionTest {
         assertEquals("INTERVALS · 3:00", Workout(listOf(IntervalsBlock(listOf(Interval(60, 30)), 2)), false).header)
         assertEquals("COUNTDOWN · 3:00", Workout(listOf(CountdownBlock(180)), false).header)
     }
+
+    @Test fun failingADeathByGoesOnToTheNextTimer() {
+        val d = DeathByBlock(60, 1, 1, "")
+        val w = Workout(listOf(d, RestBlock(120), d), false)
+        val e = TimerEngine(w, prepSec = 0)
+        e.start(0)
+        e.update(2 * 60_000L + 30_000) // in round 3 of the first Death by
+        val ev = e.endBlock(2 * 60_000L + 30_000)
+        assertEquals(1, e.current!!.blockIndex) // straight to the rest
+        assertTrue(ev.single() is TimerEvent.SegmentStarted)
+        assertEquals(2, e.completedWork(0)) // the failed round doesn't count
+        e.update(4 * 60_000L + 30_000) // rest over: second Death by
+        assertEquals(2, e.current!!.blockIndex)
+        assertEquals(1, e.current!!.round)
+        e.update(5 * 60_000L + 40_000)
+        e.stop(5 * 60_000L + 40_000)
+        assertEquals(1, e.completedWork(2))
+        assertTrue(e.finished)
+    }
+
+    @Test fun twoAlternatingEmomsWithARest() {
+        val a = AltEmomBlock(60, 4, listOf("Row", "Burpees"))
+        val w = Workout(listOf(a, RestBlock(60), a), false)
+        assertEquals(9 * 60, w.totalSec)
+        assertEquals("2 × EMOM · 9:00", w.header)
+    }
 }

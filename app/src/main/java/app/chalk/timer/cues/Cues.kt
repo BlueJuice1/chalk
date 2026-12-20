@@ -29,6 +29,7 @@ enum class Beep(val hz: Double, val ms: Int, val pips: Int = 1) {
  * Beeps are generated on the phone as sine tones (no sound files, no network).
  * They play on the media volume (so the volume buttons control them, together with
  * any music), and music is briefly turned down under each beep so it cuts through.
+ * The 3-2-1 pips keep it down until the beep after them has finished, so it doesn't pump back up between pips.
  */
 class Cues(context: Context) {
     private val app = context.applicationContext
@@ -62,7 +63,8 @@ class Cues(context: Context) {
     }
 
     fun beep(b: Beep) {
-        duck(b.ms)
+        // A 3-2-1 pip is always followed by another sound within a second: hold the music down through the gap.
+        duck(if (b == Beep.SHORT) b.ms + 1_300 else b.ms)
         val t = tracks.getOrPut(b) { makeTrack(b) }
         try {
             if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()

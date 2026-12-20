@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -90,6 +91,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.roundToInt
@@ -299,12 +301,21 @@ fun RunScreen(
     workout: Workout,
     settings: Settings,
     cues: Cues,
+    toolPrep: Boolean? = null, // Stopwatch / Countdown: their own get-ready switch (null for every other timer)
+    onToolPrep: (Boolean) -> Unit = {},
     onExit: () -> Unit,
     onCancel: () -> Unit, // leave during get-ready: straight back to the main menu
     video: VideoSetup? = null, // filming this workout
     onFilmingStarted: () -> Unit = {},
 ) {
-    val engine = remember { TimerEngine(workout, settings.prepSec) }
+    var prepOn by remember { mutableStateOf(toolPrep ?: false) }
+    val prepSec = when {
+        toolPrep == null -> settings.prepSec
+        prepOn -> settings.prepSec.takeIf { it > 0 } ?: 10
+        else -> 0
+    }
+    // Made again if the get-ready switch changes; it's only ever changed before the start.
+    val engine = remember(prepSec) { TimerEngine(workout, prepSec) }
     val player = remember { CuePlayer(cues, settings) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var paused by remember { mutableStateOf(false) }
@@ -381,6 +392,8 @@ fun RunScreen(
     fun undoRound() { engine.undoLap(); now = SystemClock.elapsedRealtime() }
     // +1 round from the notification (AMRAP, and Lap on the stopwatch). Ignored while paused.
     Live.onRound = { if (started && !paused && !engine.finished) addRound() }
+    // Death by: you failed. With another timer after it, go on to that; otherwise the workout is over.
+    fun failBlock() { player.handle(engine.endBlock(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
     fun finishBlock() { player.handle(engine.endSegment(SystemClock.elapsedRealtime()), workout); now = SystemClock.elapsedRealtime() }
 
     BackHandler(enabled = !started) { onExit() }
@@ -398,7 +411,11 @@ fun RunScreen(
 
         when {
             done -> FinishedScreen(engine, onDone = onExit, filmed = filmer != null, saving = saving, saved = savedUri)
-            !started -> WaitingScreen(workout, settings.prepSec, ::begin, onExit, video, camError)
+            !started -> WaitingScreen(
+                workout, prepSec, ::begin, onExit, video, camError,
+                prepSwitch = if (toolPrep == null) null else (settings.prepSec.takeIf { it > 0 } ?: 10),
+                onPrepSwitch = { prepOn = !prepOn; onToolPrep(prepOn) },
+            )
             else -> {
                 val t = now
                 val v = viewFor(engine, t)
@@ -427,7 +444,11 @@ fun RunScreen(
                         FilmingLayout(
                             v, muted, t - recStart, competition,
                             onCancel = ::cancelPrep,
-                            onSlide = if (competition) ::stopAll else ::pause,
+                            onSlide = when {
+                                v.slideStops && hasNext -> ::failBlock
+                                competition -> ::stopAll
+                                else -> ::pause
+                            },
                             onSound = toggleSound, onFinish = ::finishBlock,
                             onRound = ::addRound, onUndoRound = ::undoRound, hasNext = hasNext,
                         )
@@ -437,7 +458,11 @@ fun RunScreen(
                             HideBarsWhen(wide)
                             // Slide to pause (no tap-anywhere, so a stray tap never pauses). During get-ready, X leaves.
                             val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
-                            val slide: () -> Unit = if (v.slideStops) ::stopAll else ::pause
+                            val slide: () -> Unit = when {
+                                !v.slideStops -> ::pause
+                                hasNext -> ::failBlock
+                                else -> ::stopAll
+                            }
                             if (wide) {
                                 WideLayout(v, muted, close, slide, toggleSound, ::finishBlock, ::addRound, ::undoRound, hasNext)
                             } else {
@@ -739,12 +764,30 @@ private fun SlideToPause(onPause: () -> Unit, track: Color, modifier: Modifier, 
     }
 }
 
+/** Stopwatch / Countdown: small corner switch for the get-ready countdown. Lit when on. */
+@Composable
+private fun PrepSwitch(sec: Int, on: Boolean, color: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.height(44.dp).widthIn(min = 44.dp).clip(CircleShape)
+            .background(if (on) color else C.Card)
+            .semantics { stateDescription = if (on) "On" else "Off" }
+            .clickable(onClickLabel = if (on) "Turn off" else "Turn on", role = Role.Switch, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "$sec second get-ready countdown" }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { T("${sec}s", 15.sp, FontWeight.SemiBold, if (on) C.Bg else C.Faint, maxLines = 1) }
+}
+
 /**
  * After Ready: the timer screen, waiting. Prop the phone up, then tap anywhere to start
  * (the get-ready countdown runs first). Back returns to setup to change anything.
  */
 @Composable
-private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, onBack: () -> Unit, video: VideoSetup? = null, camError: String? = null) {
+private fun WaitingScreen(
+    workout: Workout, prepSec: Int, onStart: () -> Unit, onBack: () -> Unit, video: VideoSetup? = null, camError: String? = null,
+    prepSwitch: Int? = null, // Stopwatch / Countdown: seconds the corner get-ready switch gives when on
+    onPrepSwitch: () -> Unit = {},
+) {
     val color = workout.mode.color()
     val time = fmt(workout.totalSec ?: 0)
     val wideHint = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
@@ -766,7 +809,7 @@ private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, o
                 Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircleButton(Icons.Back, "Back to settings", onBack, size = 44.dp, iconSize = 18.dp)
                     T(workout.header, 22.sp, FontWeight.SemiBold, C.Text, Modifier.weight(1f), align = TextAlign.Center, maxLines = 1)
-                    Spacer(Modifier.width(44.dp))
+                    if (prepSwitch != null) PrepSwitch(prepSwitch, prepSec > 0, color, onPrepSwitch) else Spacer(Modifier.width(44.dp))
                 }
                 Row(
                     Modifier.weight(1f).fillMaxWidth(),
@@ -789,7 +832,7 @@ private fun WaitingScreen(workout: Workout, prepSec: Int, onStart: () -> Unit, o
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     CircleButton(Icons.Back, "Back to settings", onBack)
                     T(workout.header, 20.sp, FontWeight.SemiBold, C.Text, Modifier.weight(1f).padding(horizontal = 8.dp), align = TextAlign.Center, spacing = 0.5.sp, maxLines = 1)
-                    Spacer(Modifier.width(44.dp))
+                    if (prepSwitch != null) PrepSwitch(prepSwitch, prepSec > 0, color, onPrepSwitch) else Spacer(Modifier.width(44.dp))
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     val ring = minOf(maxWidth, maxHeight - 8.dp)
@@ -921,6 +964,12 @@ private fun repeatLines(e: TimerEngine): List<Pair<String, String>> {
                 }
             }
             is EmomBlock -> "${fmt(b.everySec)} × ${b.rounds}" to "${e.completedWork(i)}/${b.rounds} rounds"
+            is AltEmomBlock -> "${fmt(b.everySec)} × ${b.rounds} · " + b.names.indices.joinToString("/") { ('A' + it).toString() } to
+                "${e.completedWork(i)}/${b.rounds} rounds"
+            is DeathByBlock -> {
+                val n = e.completedWork(i)
+                (b.movement.trim().ifEmpty { "Death by" }) to (if (n == 1) "1 round" else "$n rounds")
+            }
             else -> null
         }
     }

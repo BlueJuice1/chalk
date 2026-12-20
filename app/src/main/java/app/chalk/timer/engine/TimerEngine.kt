@@ -164,6 +164,24 @@ class TimerEngine(val workout: Workout, prepSec: Int) {
         return events
     }
 
+    /**
+     * Death by in a longer workout: you failed, so drop the rest of this block's rounds and go
+     * straight on to whatever follows. Returns cue events for what starts next.
+     */
+    fun endBlock(now: Long): List<TimerEvent> {
+        if (finished) return emptyList()
+        val block = current?.blockIndex ?: return emptyList()
+        cutAt[block] = index
+        segStartMs = clockMs(now)
+        val events = mutableListOf<TimerEvent>()
+        while (!finished && current?.blockIndex == block) { events.clear(); advance(events) }
+        lastCountdownSecond = Int.MAX_VALUE
+        return events
+    }
+
+    /** Where [endBlock] cut a block short: the index of the round you failed. */
+    private val cutAt = mutableMapOf<Int, Int>()
+
     /** Record a completed round for the current block (AMRAP / For Time). */
     fun lap(now: Long) {
         val seg = current ?: return
@@ -201,7 +219,7 @@ class TimerEngine(val workout: Workout, prepSec: Int) {
 
     /** Work intervals of a block that ran to the end (EMOM minutes, Tabata rounds). */
     fun completedWork(blockIndex: Int): Int =
-        segments.take(index).count { it.blockIndex == blockIndex && it.phase == Phase.WORK }
+        segments.take(minOf(index, cutAt[blockIndex] ?: index)).count { it.blockIndex == blockIndex && it.phase == Phase.WORK }
 
     private fun advance(events: MutableList<TimerEvent>) {
         current?.let { prev ->

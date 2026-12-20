@@ -72,6 +72,13 @@ class Store(context: Context) {
     fun loadTab(screen: String, default: String): String = prefs.getString("tab_$screen", default) ?: default
     fun saveTab(screen: String, tab: String) { prefs.edit().putString("tab_$screen", tab).apply() }
 
+    /**
+     * Stopwatch and Countdown have their own get-ready switch (off unless you turn it on), separate
+     * from the get-ready setting the other timers use. [tool] is "stopwatch" or "countdown".
+     */
+    fun toolPrep(tool: String): Boolean = prefs.getBoolean("prep_$tool", false)
+    fun setToolPrep(tool: String, on: Boolean) { prefs.edit().putBoolean("prep_$tool", on).apply() }
+
     /** Android 13+: asked once for permission to show the running timer as a notification. */
     var askedNotifications: Boolean
         get() = prefs.getBoolean("askedNotif", false)

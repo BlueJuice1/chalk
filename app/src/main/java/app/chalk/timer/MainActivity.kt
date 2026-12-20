@@ -105,16 +105,22 @@ private fun App(store: Store, cues: Cues) {
             Mode.COUNTDOWN -> SetupCountdown(store, r.last, home, start(r.mode))
             Mode.MIX, Mode.REST, Mode.STOPWATCH -> MixBuilder(store, r.last, home, start(Mode.MIX))
         }
-        is Route.Run -> RunScreen(
+        is Route.Run -> {
+          // Stopwatch and Countdown: their own get-ready switch, shown on the start screen.
+          val tool = when (r.from) { Mode.STOPWATCH -> "stopwatch"; Mode.COUNTDOWN -> "countdown"; else -> null }
+          RunScreen(
             workout = r.workout,
             settings = settings,
+            toolPrep = tool?.let { store.toolPrep(it) },
+            onToolPrep = { on -> tool?.let { store.setToolPrep(it, on) } },
             cues = cues,
             // Stopwatch has no setup screen: back from it goes home.
             onExit = { route = if (r.from == Mode.STOPWATCH) Route.Home else Route.Setup(r.from, r.workout) },
             onCancel = home,
             video = r.video,
             onFilmingStarted = { film.on = null }, // filming is per workout: off again for the next one
-        )
+          )
+        }
         Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
     }
     }
