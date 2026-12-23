@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -88,11 +87,6 @@ fun SettingsScreen(settings: Settings, onChange: (Settings) -> Unit, onBack: () 
                 ValueRow("Version", BuildConfigInfo.versionName)
                 Divider()
                 UpdateSection()
-                Divider()
-                val ctx = LocalContext.current
-                ValueRow("Source code", "github.com/" + app.chalk.timer.BuildConfig.REPO) {
-                    app.chalk.timer.update.Updater.openPage(ctx, "https://github.com/" + app.chalk.timer.BuildConfig.REPO)
-                }
             }
         }
     }

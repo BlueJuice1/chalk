@@ -53,6 +53,10 @@ import app.chalk.timer.video.LocalFilm
 
 private fun Int.stepped(delta: Int, min: Int, max: Int) = (this + delta).coerceIn(min, max)
 
+/** The last multi-part workout for this timer, and how to load it back. Null when there's nothing to offer. */
+class LastWorkout(val workout: Workout, val load: () -> Unit)
+val LocalLastWorkout = androidx.compose.runtime.compositionLocalOf<LastWorkout?> { null }
+
 /** Shared frame: title bar, scrolling body, Ready button pinned to the bottom (it opens the timer; you start it there). */
 @Composable
 private fun SetupFrame(
@@ -61,6 +65,7 @@ private fun SetupFrame(
     onStart: () -> Unit,
     startEnabled: Boolean = true,
     title: String = mode.title,
+    offerLast: Boolean = false, // show "Last workout" (off once you're building one, so it can't replace your edits)
     body: @Composable ColumnScope.() -> Unit,
 ) {
     val film = LocalFilm.current.on
@@ -73,6 +78,21 @@ private fun SetupFrame(
             content = body,
         )
         Spacer(Modifier.height(12.dp))
+        LocalLastWorkout.current?.takeIf { offerLast }?.let { last ->
+            CardBox(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().tap(RoundedCornerShape(16.dp), "Load last workout, ${last.workout.header}", last.load)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        T("Last workout", 12.sp, color = C.Faint)
+                        T(last.workout.header, 15.sp, FontWeight.Medium, maxLines = 1)
+                    }
+                    T("Load", 15.sp, FontWeight.SemiBold, mode.color())
+                }
+            }
+        }
         if (film != null) {
             T(
                 "● Filming on · " + (if (film.front) "front" else "back") + " camera",
@@ -87,6 +107,9 @@ private fun SetupFrame(
 
 /** Seconds step for every time setting (minutes step by 1). Hold a button to repeat. */
 private const val SEC_STEP = 5
+
+/** Longest EMOM round: 99 minutes. */
+private const val MAX_EVERY = 99 * 60
 
 private fun Int.addTime(delta: Int, min: Int, max: Int) = (this + delta).coerceIn(min, max)
 
@@ -212,6 +235,7 @@ private fun RepeatSetup(
     SetupFrame(
         mode, onBack, { store.saveBlock(items.first()); onStart(workout()) },
         title = if (items.size > 1) "${items.size} × ${mode.title}" else mode.title,
+        offerLast = items.size == 1,
     ) {
         if (items.size == 1) {
             header?.invoke(this)
@@ -262,7 +286,7 @@ private fun RepeatSetup(
         }
         Row(
             Modifier.fillMaxWidth().tap(RoundedCornerShape(16.dp), "Add another ${mode.title}") {
-                items.add(items.last()); rests.add(restDefault); open = null
+                items.add(items.last()); rests.add(rests.lastOrNull() ?: restDefault); open = null
             }.padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
@@ -335,7 +359,7 @@ fun SetupEmom(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Wor
 private fun SetupStandardEmom(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
     RepeatSetup(store, Mode.EMOM, store.loadEmom(), initial, 60, onBack, onStart, header = tabs) { blk, set ->
         val b = blk as EmomBlock
-        TimeCard("Every", b.everySec, SEC_STEP, 10 * 60, { set(b.copy(everySec = it)) })
+        TimeCard("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
         CardBox(Modifier.fillMaxWidth()) {
             SmallStepper(
                 "Rounds", "${b.rounds}",
@@ -418,7 +442,7 @@ fun MixBuilder(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Wo
 
     SetupFrame(Mode.MIX, onBack, {
         onStart(Workout(blocks.toList(), true))
-    }, startEnabled = blocks.any { it !is RestBlock }) {
+    }, startEnabled = blocks.any { it !is RestBlock }, offerLast = blocks.isEmpty()) {
         TotalLine(
             "${blocks.size} block" + (if (blocks.size == 1) "" else "s") + " · " +
                 (total?.let { "Total ${fmt(it)}" } ?: "open-ended"),
@@ -484,14 +508,14 @@ private fun BlockEditor(b: Block, set: (Block) -> Unit) {
         }
         is AmrapBlock -> SmallTimeStepper("Time", b.capSec, SEC_STEP, 180 * 60, { set(b.copy(capSec = it)) })
         is EmomBlock -> {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
         is TabataBlock -> Box(Modifier.background(C.Card)) { Column { TabataFieldsInline(b) { set(it) } } }
         is RestBlock -> SmallTimeStepper("Rest", b.sec, SEC_STEP, 30 * 60, { set(b.copy(sec = it)) })
         is AltEmomBlock -> {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
             Divider()
@@ -593,7 +617,7 @@ private fun SetupAltEmom(store: Store, initial: Workout?, tabs: @Composable Colu
     RepeatSetup(store, Mode.EMOM, store.loadAltEmom(), initial, 60, onBack, onStart, header = tabs) { blk, set ->
         val b = blk as AltEmomBlock
         CardBox(Modifier.fillMaxWidth()) {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
@@ -665,7 +689,7 @@ private fun DeathByMovement(b: DeathByBlock, set: (Block) -> Unit) {
 
 @Composable
 private fun DeathByFields(b: DeathByBlock, set: (Block) -> Unit) {
-    SmallTimeStepper("Every", b.everySec, SEC_STEP, 600, { set(b.copy(everySec = it)) })
+    SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
     Divider()
     SmallStepper(
         "Start at", "${b.startReps}",

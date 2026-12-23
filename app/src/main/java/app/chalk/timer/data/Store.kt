@@ -12,8 +12,10 @@ import app.chalk.timer.model.IntervalsBlock
 import app.chalk.timer.model.StopwatchBlock
 import app.chalk.timer.model.EmomBlock
 import app.chalk.timer.model.ForTimeBlock
+import app.chalk.timer.model.Mode
 import app.chalk.timer.model.RestBlock
 import app.chalk.timer.model.TabataBlock
+import app.chalk.timer.model.Workout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -99,6 +101,22 @@ class Store(context: Context) {
         }
         prefs.edit().putString(key, blockToJson(b).toString()).apply()
     }
+
+    /**
+     * The last multi-part workout per timer (2 × EMOM, a Mix…), so it can be loaded back after leaving it.
+     * Only one each, replaced by the next. Single timers are already remembered by [saveBlock].
+     */
+    fun saveLast(mode: Mode, w: Workout) {
+        if (!w.isMix && !w.isRepeat) return
+        val o = JSONObject().put("mix", w.isMix).put("blocks", JSONArray().apply { w.blocks.forEach { put(blockToJson(it)) } })
+        prefs.edit().putString("last_${mode.name}", o.toString()).apply()
+    }
+    fun loadLast(mode: Mode): Workout? = runCatching {
+        val o = JSONObject(prefs.getString("last_${mode.name}", null) ?: return null)
+        val a = o.getJSONArray("blocks")
+        val blocks = (0 until a.length()).mapNotNull { blockFromJson(a.getJSONObject(it)) }
+        if (blocks.isEmpty() || blocks.size != a.length()) null else Workout(blocks, o.getBoolean("mix"))
+    }.getOrNull()
 
     /** Old versions kept a workout log; it's no longer used, so remove it. */
     fun dropOldLog() { prefs.edit().remove("log").remove("cfg_mix").apply() }

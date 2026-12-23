@@ -118,6 +118,7 @@ private data class View(
     val badge: String? = null, // a big line above the clock: this round's movement, Death by reps
     val slideStops: Boolean = false, // Death by: the slider ends the workout instead of pausing
     val slideText: String = "SLIDE TO PAUSE",
+    val laps: List<LapRow>? = null, // stopwatch: every lap so far, the running one last
 ) {
     /** How full the ring / bar is: time used, so it always fills clockwise / left to right. */
     val fill get() = if (countsDown) 1f - progress else progress
@@ -127,6 +128,17 @@ private fun ceilSec(ms: Long) = ((ms + 999) / 1000).toInt()
 
 /** m:ss.t, for the stopwatch. */
 private fun fmtTenths(ms: Long) = fmtMs(ms) + "." + (ms % 1000) / 100
+
+/** One stopwatch lap: its own time, and the overall time when it ended. */
+private data class LapRow(val n: Int, val ms: Long, val at: Long)
+
+/** The stopwatch's logged laps, plus the one still running. */
+private fun lapRows(e: TimerEngine, now: Long): List<LapRow> {
+    val marks = e.laps[0].orEmpty()
+    val logged = marks.mapIndexed { i, t -> LapRow(i + 1, t - (marks.getOrNull(i - 1) ?: 0L), t) }
+    val total = e.blockElapsedMs(now, 0)
+    return logged + LapRow(marks.size + 1, total - (marks.lastOrNull() ?: 0L), total)
+}
 
 private fun viewFor(e: TimerEngine, now: Long): View {
     val seg = e.current ?: e.segments.last()
@@ -218,10 +230,11 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             )
         }
         is StopwatchBlock -> {
+            val rows = lapRows(e, now)
             View(
-                fmtTenths(el), top, "COUNTING UP", "", (el % 60_000L) / 60_000f, color, bg, track,
+                fmtTenths(el), top, "TOTAL", "Lap ${rows.last().n} · ${fmtTenths(rows.last().ms)}", (el % 60_000L) / 60_000f, color, bg, track,
                 false, false, null, countsDown = false,
-                rounds = e.lapCount(seg.blockIndex), roundWord = "LAPS", roundLabel = "Lap",
+                rounds = e.lapCount(seg.blockIndex), roundWord = "LAPS", roundLabel = "Lap", laps = rows,
             )
         }
         is CountdownBlock -> View(fmt(ceilSec(rem)), top, "COUNTDOWN", "", 1f - frac, color, bg, track, false, false, null)
@@ -248,7 +261,8 @@ private fun liveStatus(e: TimerEngine, v: View, now: Long, paused: Boolean, film
     return LiveStatus(
         title = e.workout.header,
         caption = if (paused) "PAUSED · $caption" else caption,
-        info = v.info,
+        // The notification's text isn't redrawn every tick, so it shows the last finished lap, not the running one.
+        info = if (v.laps != null) v.laps.dropLast(1).lastOrNull()?.let { "Lap ${it.n}: ${fmtTenths(it.ms)}" } ?: "" else v.info,
         digits = v.digits,
         base = base,
         countDown = countDown,
@@ -304,7 +318,8 @@ fun RunScreen(
     toolPrep: Boolean? = null, // Stopwatch / Countdown: their own get-ready switch (null for every other timer)
     onToolPrep: (Boolean) -> Unit = {},
     onExit: () -> Unit,
-    onCancel: () -> Unit, // leave during get-ready: straight back to the main menu
+    onCancelled: () -> Unit = {}, // left during get-ready: nothing was done, so nothing should be lost
+    onAgain: () -> Unit, // back to a fresh start screen for the same timer (Stopwatch / Countdown)
     video: VideoSetup? = null, // filming this workout
     onFilmingStarted: () -> Unit = {},
 ) {
@@ -323,6 +338,10 @@ fun RunScreen(
     var done by remember { mutableStateOf(false) }
     // Ready, not running: the timer waits here until you tap the screen.
     var started by remember { mutableStateOf(false) }
+    var endedEarly by remember { mutableStateOf(false) }
+    val isStopwatch = !workout.isMix && workout.blocks.first() is StopwatchBlock
+    // One step back: to the setup screen with this workout still in it. The stopwatch has no setup, so to its start screen.
+    fun leave() { if (isStopwatch) onAgain() else onExit() }
 
     val context = LocalContext.current
     val activity = context as? Activity
@@ -370,7 +389,10 @@ fun RunScreen(
         }
         Live.stop(context)
         filmer?.stop()
-        done = true
+        // Stopwatch and Countdown have no summary: the stopped clock already showed it. (Filmed: still need the video card.)
+        if (toolPrep != null && filmer == null) {
+            if (endedEarly) leave() else onAgain()
+        } else done = true
     }
 
     fun begin() {
@@ -385,9 +407,9 @@ fun RunScreen(
         }
         started = true
     }
-    fun cancelPrep() { filmer?.cancel(); onCancel() }
+    fun cancelPrep() { filmer?.cancel(); onCancelled(); leave() }
     fun pause() { engine.pause(SystemClock.elapsedRealtime()); paused = true }
-    fun stopAll() { engine.stop(SystemClock.elapsedRealtime()); paused = false }
+    fun stopAll() { endedEarly = true; engine.stop(SystemClock.elapsedRealtime()); paused = false }
     fun addRound() { engine.lap(SystemClock.elapsedRealtime()); now = SystemClock.elapsedRealtime() }
     fun undoRound() { engine.undoLap(); now = SystemClock.elapsedRealtime() }
     // +1 round from the notification (AMRAP, and Lap on the stopwatch). Ignored while paused.
@@ -402,15 +424,17 @@ fun RunScreen(
             engine.current?.phase == Phase.PREP -> cancelPrep()
             competition -> {} // competition: only the slider stops the clock
             !paused -> pause()
+            toolPrep != null -> stopAll() // paused Stopwatch / Countdown: back to where it was set up
         }
     }
+    BackHandler(enabled = done) { leave() }
 
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         // The camera sits underneath everything else, so pausing or rotating never interrupts the recording.
         if (filmer != null && !done) CameraLayer(filmer) { camError = it }
 
         when {
-            done -> FinishedScreen(engine, onDone = onExit, filmed = filmer != null, saving = saving, saved = savedUri)
+            done -> FinishedScreen(engine, onDone = ::leave, filmed = filmer != null, saving = saving, saved = savedUri)
             !started -> WaitingScreen(
                 workout, prepSec, ::begin, onExit, video, camError,
                 prepSwitch = if (toolPrep == null) null else (settings.prepSec.takeIf { it > 0 } ?: 10),
@@ -425,6 +449,7 @@ fun RunScreen(
                     line = when {
                         v.isPrep -> "GET READY"
                         v.badge != null -> v.badge
+                        v.laps != null -> v.info
                         v.rounds != null -> v.rounds.toString() + " " + v.roundWord.lowercase()
                         else -> v.info
                     },
@@ -435,6 +460,8 @@ fun RunScreen(
                         v, engine.workoutElapsedMs(t),
                         onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
                         onEnd = ::stopAll,
+                        endText = if (isStopwatch) "Reset" else if (toolPrep != null) "End countdown" else "End workout",
+                        showWorkoutTime = toolPrep == null,
                     )
                 } else {
                     val toggleSound = { muted = !muted; player.muted = muted }
@@ -457,7 +484,7 @@ fun RunScreen(
                             val wide = maxWidth > maxHeight
                             HideBarsWhen(wide)
                             // Slide to pause (no tap-anywhere, so a stray tap never pauses). During get-ready, X leaves.
-                            val close: () -> Unit = { if (v.isPrep) onCancel() else pause() }
+                            val close: () -> Unit = { if (v.isPrep) cancelPrep() else pause() }
                             val slide: () -> Unit = when {
                                 !v.slideStops -> ::pause
                                 hasNext -> ::failBlock
@@ -525,7 +552,7 @@ private fun FilmingLayout(
             ) {
                 T(if (v.isPrep) "GET READY" else v.top, 13.sp, FontWeight.SemiBold, v.color, spacing = 1.sp, maxLines = 1)
                 Digits(v.digits, if (wide) 72.sp else 60.sp, weight = FontWeight.Normal)
-                val line = if (v.rounds != null) "${v.rounds} rounds" else v.info
+                val line = if (v.rounds != null && v.laps == null) "${v.rounds} rounds" else v.info
                 if (line.isNotBlank()) T(line, 15.sp, FontWeight.SemiBold, maxLines = 1)
             }
         }
@@ -605,7 +632,8 @@ private fun TallLayout(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     T(v.caption, 18.sp, FontWeight.SemiBold, v.color, spacing = 1.5.sp, maxLines = 1)
                     Digits(v.digits, fitSize(v.digits, ring * 0.78f, if (v.isPrep) 140f else 96f))
-                    if (v.info.isNotBlank()) T(v.info, if (v.isPrep) 16.sp else 24.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
+                    if (v.laps != null) Digits(v.info, 26.sp, weight = FontWeight.SemiBold)
+                    else if (v.info.isNotBlank()) T(v.info, if (v.isPrep) 16.sp else 24.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
                 }
             }
         }
@@ -620,6 +648,14 @@ private fun TallLayout(
             T("Tap ✕ to go back", 14.sp, color = C.Faint)
             Spacer(Modifier.height(8.dp))
             return@Column
+        }
+        v.laps?.let { rows ->
+            // Always the same height, so nothing jumps when the first lap is logged.
+            val h = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.17f).dp
+            Column(Modifier.fillMaxWidth().height(h).verticalScroll(rememberScrollState())) {
+                if (rows.size > 1) LapList(rows.dropLast(1))
+            }
+            Spacer(Modifier.height(12.dp))
         }
         v.rounds?.let { n ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -684,7 +720,10 @@ private fun WideLayout(
                 T(v.badge, 22.sp, FontWeight.SemiBold, v.color, maxLines = 1)
                 Spacer(Modifier.width(18.dp))
             }
-            if (v.info.isNotBlank()) {
+            if (v.laps != null) {
+                Digits(v.info, 22.sp, weight = FontWeight.SemiBold)
+                Spacer(Modifier.width(18.dp))
+            } else if (v.info.isNotBlank()) {
                 T(v.info, 22.sp, FontWeight.SemiBold, if (v.isPrep) C.Muted else C.Text, maxLines = 1)
                 Spacer(Modifier.width(18.dp))
             }
@@ -875,28 +914,58 @@ private fun HideBarsWhen(hide: Boolean) {
     }
 }
 
+/** Stopwatch laps, newest first: lap number, lap time, overall time. */
 @Composable
-private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit) {
+private fun LapList(rows: List<LapRow>) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        T("LAP", 11.sp, FontWeight.SemiBold, C.Faint, Modifier.weight(1f), spacing = 1.5.sp)
+        T("TIME", 11.sp, FontWeight.SemiBold, C.Faint, Modifier.width(104.dp), align = TextAlign.End, spacing = 1.5.sp)
+        T("TOTAL", 11.sp, FontWeight.SemiBold, C.Faint, Modifier.width(104.dp), align = TextAlign.End, spacing = 1.5.sp)
+    }
+    CardBox(Modifier.fillMaxWidth()) {
+        rows.asReversed().forEachIndexed { i, r ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("${r.n}", 15.sp, color = C.Muted, modifier = Modifier.weight(1f))
+                T(fmtTenths(r.ms), 18.sp, FontWeight.Medium, modifier = Modifier.width(104.dp), align = TextAlign.End, maxLines = 1)
+                T(fmtTenths(r.at), 14.sp, color = C.Faint, modifier = Modifier.width(104.dp), align = TextAlign.End, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PausedScreen(
+    v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit,
+    endText: String = "End workout", showWorkoutTime: Boolean = true,
+) {
 
     @Composable
     fun Info() {
         T("PAUSED", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
         Spacer(Modifier.height(6.dp))
-        Digits(v.digits, 88.sp, C.Text)
+        Digits(v.digits, fitSize(v.digits, 320.dp, 88f), C.Text)
         if (v.info.isNotBlank()) T(v.info, 22.sp, FontWeight.SemiBold, C.Text, align = TextAlign.Center)
-        Spacer(Modifier.height(4.dp))
-        T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
+        if (showWorkoutTime) {
+            Spacer(Modifier.height(4.dp))
+            T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
+        }
+        // The stopped stopwatch is its own summary: every lap, including the one you stopped in.
+        if (v.laps != null && v.laps.size > 1) {
+            Spacer(Modifier.height(16.dp))
+            LapList(v.laps)
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
         HideBarsWhen(maxWidth > maxHeight)
         if (maxWidth > maxHeight) {
             Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Info() }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { Info() }
                 Spacer(Modifier.width(24.dp))
                 Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton("Resume", v.color, onResume)
-                    SecondaryButton("End workout", onEnd, Modifier.fillMaxWidth(), height = 52.dp)
+                    SecondaryButton(endText, onEnd, Modifier.fillMaxWidth(), height = 52.dp)
                 }
             }
         } else {
@@ -908,7 +977,7 @@ private fun PausedScreen(v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: 
                 ) { Info() }
                 PrimaryButton("Resume", v.color, onResume)
                 Spacer(Modifier.height(10.dp))
-                SecondaryButton("End workout", onEnd, Modifier.fillMaxWidth(), height = 52.dp)
+                SecondaryButton(endText, onEnd, Modifier.fillMaxWidth(), height = 52.dp)
             }
         }
     }

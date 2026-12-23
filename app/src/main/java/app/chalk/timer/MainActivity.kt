@@ -17,6 +17,8 @@ import app.chalk.timer.model.StopwatchBlock
 import app.chalk.timer.model.Workout
 import app.chalk.timer.ui.ChalkTheme
 import app.chalk.timer.ui.HomeScreen
+import app.chalk.timer.ui.LastWorkout
+import app.chalk.timer.ui.LocalLastWorkout
 import app.chalk.timer.ui.MixBuilder
 import app.chalk.timer.ui.RunScreen
 import app.chalk.timer.ui.SettingsScreen
@@ -71,7 +73,8 @@ private fun App(store: Store, cues: Cues) {
 
     val home = { route = Route.Home }
     val film = remember { FilmState(context) }
-    val start = { mode: Mode -> { w: Workout -> route = Route.Run(w, mode, film.on) } }
+    val start = { mode: Mode -> { w: Workout -> store.saveLast(mode, w); route = Route.Run(w, mode, film.on) } }
+    var runId by remember { androidx.compose.runtime.mutableIntStateOf(0) } // goes up to start the same timer afresh
 
     BackHandler(enabled = route !is Route.Home && route !is Route.Run) { route = Route.Home }
 
@@ -90,25 +93,29 @@ private fun App(store: Store, cues: Cues) {
         }
     }
 
-    CompositionLocalProvider(LocalFilm provides film) {
+    // Setup screens offer the last multi-part workout back, until you're already editing one.
+    val last = (route as? Route.Setup)?.takeIf { it.last == null }?.let { r ->
+        remember(r) { store.loadLast(r.mode) }?.let { w -> LastWorkout(w) { route = Route.Setup(r.mode, w) } }
+    }
+    CompositionLocalProvider(LocalFilm provides film, LocalLastWorkout provides last) {
     when (val r = route) {
         Route.Home -> HomeScreen(
             onMode = { route = Route.Setup(it) },
             onStopwatch = { route = Route.Run(Workout(listOf(StopwatchBlock), false), Mode.STOPWATCH, film.on) },
             onSettings = { route = Route.Settings },
         )
-        is Route.Setup -> when (r.mode) {
+        is Route.Setup -> androidx.compose.runtime.key(r) { when (r.mode) {
             Mode.FOR_TIME -> SetupForTime(store, r.last, home, start(r.mode))
             Mode.AMRAP -> SetupAmrap(store, r.last, home, start(r.mode))
             Mode.EMOM -> SetupEmom(store, r.last, home, start(r.mode))
             Mode.TABATA -> SetupTabata(store, r.last, home, start(r.mode))
             Mode.COUNTDOWN -> SetupCountdown(store, r.last, home, start(r.mode))
             Mode.MIX, Mode.REST, Mode.STOPWATCH -> MixBuilder(store, r.last, home, start(Mode.MIX))
-        }
+        } }
         is Route.Run -> {
           // Stopwatch and Countdown: their own get-ready switch, shown on the start screen.
           val tool = when (r.from) { Mode.STOPWATCH -> "stopwatch"; Mode.COUNTDOWN -> "countdown"; else -> null }
-          RunScreen(
+          androidx.compose.runtime.key(runId) { RunScreen(
             workout = r.workout,
             settings = settings,
             toolPrep = tool?.let { store.toolPrep(it) },
@@ -116,10 +123,11 @@ private fun App(store: Store, cues: Cues) {
             cues = cues,
             // Stopwatch has no setup screen: back from it goes home.
             onExit = { route = if (r.from == Mode.STOPWATCH) Route.Home else Route.Setup(r.from, r.workout) },
-            onCancel = home,
+            onCancelled = { film.on = r.video }, // the film choice is still wanted too
+            onAgain = { runId++; route = r.copy(video = film.on) },
             video = r.video,
             onFilmingStarted = { film.on = null }, // filming is per workout: off again for the next one
-          )
+          ) }
         }
         Route.Settings -> SettingsScreen(settings, { settings = it; store.saveSettings(it) }, home)
     }

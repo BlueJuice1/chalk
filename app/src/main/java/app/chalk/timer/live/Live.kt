@@ -175,7 +175,7 @@ class WorkoutService : Service() {
         super.onCreate()
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chalk:workout")
-            .apply { setReferenceCounted(false); acquire(4 * 60 * 60 * 1000L) }
+            .apply { setReferenceCounted(false); acquire(12 * 60 * 60 * 1000L) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
