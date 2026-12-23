@@ -143,10 +143,10 @@ fun Block.totalSec(): Int? = when (this) {
 fun Block.describe(): String = when (this) {
     is ForTimeBlock -> capSec?.let { "Cap ${fmt(it)}" } ?: "No cap"
     is AmrapBlock -> "Cap ${fmt(capSec)}"
-    is EmomBlock -> "${fmt(everySec)} × $rounds"
+    is EmomBlock -> "${fmtMin(everySec)} × $rounds"
     is TabataBlock -> "$workSec/$restSec × $rounds" + if (sets > 1) " × $sets sets" else ""
     is RestBlock -> "Rest"
-    is AltEmomBlock -> "${fmt(everySec)} × $rounds · " + names.indices.joinToString("/") { ('A' + it).toString() }
+    is AltEmomBlock -> "${fmtMin(everySec)} × $rounds · " + names.indices.joinToString("/") { ('A' + it).toString() }
     is DeathByBlock -> "Death by" + (movement.trim().takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
     is IntervalsBlock -> "${items.size} intervals" + if (repeats > 1) " × $repeats" else ""
     is StopwatchBlock -> "Stopwatch"
@@ -156,10 +156,10 @@ fun Block.describe(): String = when (this) {
 fun Block.headerDetail(): String = when (this) {
     is ForTimeBlock -> capSec?.let { "CAP ${fmt(it)}" } ?: "NO CAP"
     is AmrapBlock -> fmt(capSec)
-    is EmomBlock -> "${fmt(everySec)} × $rounds"
+    is EmomBlock -> "${fmtMin(everySec)} × $rounds"
     is TabataBlock -> "$workSec/$restSec × $rounds" + if (sets > 1) " × $sets" else ""
     is RestBlock -> fmt(sec)
-    is AltEmomBlock -> "${fmt(everySec)} × $rounds"
+    is AltEmomBlock -> "${fmtMin(everySec)} × $rounds"
     is DeathByBlock -> "DEATH BY" + (movement.trim().takeIf { it.isNotEmpty() }?.let { " " + it.uppercase() } ?: "")
     is IntervalsBlock -> "${items.size} INTERVALS" + if (repeats > 1) " × $repeats" else ""
     is StopwatchBlock -> ""
@@ -174,6 +174,12 @@ fun fmt(totalSec: Int): String {
     val sec = s % 60
     return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec)
     else String.format(Locale.ROOT, "%d:%02d", m, sec)
+}
+
+/** EMOM rounds stay in minutes even past the hour (99:00, not 1:39:00), like the Min buttons that set them. */
+fun fmtMin(totalSec: Int): String {
+    val s = totalSec.coerceAtLeast(0)
+    return String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
 }
 
 fun fmtMs(ms: Long): String = fmt((ms / 1000).toInt())

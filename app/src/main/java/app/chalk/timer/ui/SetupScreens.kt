@@ -48,6 +48,7 @@ import app.chalk.timer.model.TabataBlock
 import app.chalk.timer.model.Workout
 import app.chalk.timer.model.describe
 import app.chalk.timer.model.fmt
+import app.chalk.timer.model.fmtMin
 import app.chalk.timer.model.totalSec
 import app.chalk.timer.video.LocalFilm
 
@@ -117,7 +118,7 @@ private fun Int.addTime(delta: Int, min: Int, max: Int) = (this + delta).coerceI
 @Composable
 private fun TimeCard(
     label: String, sec: Int, min: Int, max: Int, onChange: (Int) -> Unit,
-    sub: String? = null, zeroText: String? = null,
+    sub: String? = null, zeroText: String? = null, format: (Int) -> String = ::fmt,
 ) {
     CardBox(Modifier.fillMaxWidth(), radius = 20.dp) {
         Column(
@@ -126,7 +127,7 @@ private fun TimeCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Label(label)
-            T(if (sec == 0 && zeroText != null) zeroText else fmt(sec), 64.sp, FontWeight.Normal, maxLines = 1)
+            T(if (sec == 0 && zeroText != null) zeroText else format(sec), 64.sp, FontWeight.Normal, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 TimeButtons("Min", label, 60, sec, min, max, onChange, 52.dp)
                 TimeButtons("Sec", label, SEC_STEP, sec, min, max, onChange, 52.dp)
@@ -151,13 +152,13 @@ private fun TimeButtons(unit: String, label: String, step: Int, sec: Int, min: I
 @Composable
 private fun SmallTimeStepper(
     label: String, sec: Int, min: Int, max: Int, onChange: (Int) -> Unit,
-    dot: Color? = null, zeroText: String? = null,
+    dot: Color? = null, zeroText: String? = null, format: (Int) -> String = ::fmt,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (dot != null) Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(dot))
             T(label, 16.sp, FontWeight.Medium, modifier = Modifier.weight(1f))
-            T(if (sec == 0 && zeroText != null) zeroText else fmt(sec), 22.sp, FontWeight.Medium, maxLines = 1)
+            T(if (sec == 0 && zeroText != null) zeroText else format(sec), 22.sp, FontWeight.Medium, maxLines = 1)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TimeButtons("Min", label, 60, sec, min, max, onChange, 40.dp)
@@ -177,9 +178,9 @@ private fun TotalLine(text: String) =
 private fun itemText(b: Block): Pair<String, String> = when (b) {
     is ForTimeBlock -> (b.capSec?.let { fmt(it) } ?: "No cap") to (if (b.capSec != null) "cap" else "")
     is AmrapBlock -> fmt(b.capSec) to ""
-    is EmomBlock -> fmt(b.everySec) to "× ${b.rounds} rounds"
-    is AltEmomBlock -> fmt(b.everySec) to "× ${b.rounds} · " + b.names.indices.joinToString("/") { ('A' + it).toString() }
-    is DeathByBlock -> fmt(b.everySec) to (b.movement.trim().ifEmpty { "Death by" } + " · ${b.startReps} +${b.stepReps}")
+    is EmomBlock -> fmtMin(b.everySec) to "× ${b.rounds} rounds"
+    is AltEmomBlock -> fmtMin(b.everySec) to "× ${b.rounds} · " + b.names.indices.joinToString("/") { ('A' + it).toString() }
+    is DeathByBlock -> fmtMin(b.everySec) to (b.movement.trim().ifEmpty { "Death by" } + " · ${b.startReps} +${b.stepReps}")
     else -> b.describe() to ""
 }
 
@@ -359,7 +360,7 @@ fun SetupEmom(store: Store, initial: Workout?, onBack: () -> Unit, onStart: (Wor
 private fun SetupStandardEmom(store: Store, initial: Workout?, tabs: @Composable ColumnScope.() -> Unit, onBack: () -> Unit, onStart: (Workout) -> Unit) {
     RepeatSetup(store, Mode.EMOM, store.loadEmom(), initial, 60, onBack, onStart, header = tabs) { blk, set ->
         val b = blk as EmomBlock
-        TimeCard("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
+        TimeCard("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) }, format = ::fmtMin)
         CardBox(Modifier.fillMaxWidth()) {
             SmallStepper(
                 "Rounds", "${b.rounds}",
@@ -508,14 +509,14 @@ private fun BlockEditor(b: Block, set: (Block) -> Unit) {
         }
         is AmrapBlock -> SmallTimeStepper("Time", b.capSec, SEC_STEP, 180 * 60, { set(b.copy(capSec = it)) })
         is EmomBlock -> {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) }, format = ::fmtMin)
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
         is TabataBlock -> Box(Modifier.background(C.Card)) { Column { TabataFieldsInline(b) { set(it) } } }
         is RestBlock -> SmallTimeStepper("Rest", b.sec, SEC_STEP, 30 * 60, { set(b.copy(sec = it)) })
         is AltEmomBlock -> {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) }, format = ::fmtMin)
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
             Divider()
@@ -617,7 +618,7 @@ private fun SetupAltEmom(store: Store, initial: Workout?, tabs: @Composable Colu
     RepeatSetup(store, Mode.EMOM, store.loadAltEmom(), initial, 60, onBack, onStart, header = tabs) { blk, set ->
         val b = blk as AltEmomBlock
         CardBox(Modifier.fillMaxWidth()) {
-            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
+            SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) }, format = ::fmtMin)
             Divider()
             SmallStepper("Rounds", "${b.rounds}", { set(b.copy(rounds = b.rounds.stepped(-1, 1, 99))) }, { set(b.copy(rounds = b.rounds.stepped(1, 1, 99))) })
         }
@@ -689,7 +690,7 @@ private fun DeathByMovement(b: DeathByBlock, set: (Block) -> Unit) {
 
 @Composable
 private fun DeathByFields(b: DeathByBlock, set: (Block) -> Unit) {
-    SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) })
+    SmallTimeStepper("Every", b.everySec, SEC_STEP, MAX_EVERY, { set(b.copy(everySec = it)) }, format = ::fmtMin)
     Divider()
     SmallStepper(
         "Start at", "${b.startReps}",

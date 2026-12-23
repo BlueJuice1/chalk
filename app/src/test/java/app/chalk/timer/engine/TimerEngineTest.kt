@@ -24,6 +24,7 @@ class TimerEngineTest {
         assertEquals("1:05", fmt(65))
         assertEquals("20:00", fmt(1200))
         assertEquals("1:00:01", fmt(3601))
+        assertEquals("99:00", app.chalk.timer.model.fmtMin(99 * 60))
     }
 
     @Test fun classicTabataIsFourMinutes() {

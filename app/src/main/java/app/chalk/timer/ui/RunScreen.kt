@@ -67,6 +67,7 @@ import app.chalk.timer.model.RestBlock
 import app.chalk.timer.model.TabataBlock
 import app.chalk.timer.model.Workout
 import app.chalk.timer.model.fmt
+import app.chalk.timer.model.fmtMin
 import app.chalk.timer.model.fmtMs
 import app.chalk.timer.model.headerDetail
 import app.chalk.timer.live.Live
@@ -180,7 +181,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             View(fmt(ceilSec(rem)), top, "REMAINING", "", 1f - frac, color, bg, track, false, false, null, rounds = e.lapCount(seg.blockIndex))
         }
         is EmomBlock -> View(
-            fmt(ceilSec(rem)), top, "EVERY ${fmt(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
+            fmtMin(ceilSec(rem)), top, "EVERY ${fmtMin(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
             1f - frac, color, bg, track, false, false, Pair(seg.round - 1, seg.rounds),
         )
         is TabataBlock -> {
@@ -199,7 +200,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
         is AltEmomBlock -> {
             val name = b.names[b.slot(seg.round)].trim()
             View(
-                fmt(ceilSec(rem)), top, "EVERY ${fmt(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
+                fmtMin(ceilSec(rem)), top, "EVERY ${fmtMin(b.everySec)}", "Round ${seg.round} of ${seg.rounds}",
                 1f - frac, color, bg, track, false, false, Pair(seg.round - 1, seg.rounds),
                 badge = b.letter(seg.round) + if (name.isNotEmpty()) " · $name" else "",
             )
@@ -208,7 +209,7 @@ private fun viewFor(e: TimerEngine, now: Long): View {
             val reps = b.reps(seg.round)
             val what = b.movement.trim().ifEmpty { if (reps == 1) "rep" else "reps" }
             View(
-                fmt(ceilSec(rem)), top, "ROUND ${seg.round}", if (seg.round > 1) "Last full round: ${seg.round - 1}" else "",
+                fmtMin(ceilSec(rem)), top, "ROUND ${seg.round}", if (seg.round > 1) "Last full round: ${seg.round - 1}" else "",
                 1f - frac, color, bg, track, false, false, null,
                 badge = "$reps $what", slideStops = true, slideText = "SLIDE WHEN YOU FAIL",
             )
@@ -319,7 +320,8 @@ fun RunScreen(
     onToolPrep: (Boolean) -> Unit = {},
     onExit: () -> Unit,
     onCancelled: () -> Unit = {}, // left during get-ready: nothing was done, so nothing should be lost
-    onAgain: () -> Unit, // back to a fresh start screen for the same timer (Stopwatch / Countdown)
+    onAgain: (startNow: Boolean) -> Unit, // the same timer afresh (Stopwatch / Countdown): on its start screen, or already going
+    startNow: Boolean = false,
     video: VideoSetup? = null, // filming this workout
     onFilmingStarted: () -> Unit = {},
 ) {
@@ -337,11 +339,11 @@ fun RunScreen(
     var muted by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     // Ready, not running: the timer waits here until you tap the screen.
-    var started by remember { mutableStateOf(false) }
+    var started by remember { mutableStateOf(startNow) }
     var endedEarly by remember { mutableStateOf(false) }
     val isStopwatch = !workout.isMix && workout.blocks.first() is StopwatchBlock
     // One step back: to the setup screen with this workout still in it. The stopwatch has no setup, so to its start screen.
-    fun leave() { if (isStopwatch) onAgain() else onExit() }
+    fun leave() { if (isStopwatch) onAgain(false) else onExit() }
 
     val context = LocalContext.current
     val activity = context as? Activity
@@ -391,7 +393,7 @@ fun RunScreen(
         filmer?.stop()
         // Stopwatch and Countdown have no summary: the stopped clock already showed it. (Filmed: still need the video card.)
         if (toolPrep != null && filmer == null) {
-            if (endedEarly) leave() else onAgain()
+            if (endedEarly) leave() else onAgain(false)
         } else done = true
     }
 
@@ -455,12 +457,17 @@ fun RunScreen(
                     },
                     paused = paused,
                 )
-                if (paused) {
+                if (paused && isStopwatch) {
+                    StoppedScreen(
+                        v, onBack = ::stopAll, onRestart = { onAgain(true) },
+                        onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
+                    )
+                } else if (paused) {
                     PausedScreen(
                         v, engine.workoutElapsedMs(t),
                         onResume = { engine.resume(SystemClock.elapsedRealtime()); paused = false },
                         onEnd = ::stopAll,
-                        endText = if (isStopwatch) "Reset" else if (toolPrep != null) "End countdown" else "End workout",
+                        endText = if (toolPrep != null) "End countdown" else "End workout",
                         showWorkoutTime = toolPrep == null,
                     )
                 } else {
@@ -569,7 +576,8 @@ private fun FilmingLayout(
                     if (v.rounds != null) RoundButton(v.color, onRound, onUndoRound, Modifier.size(width = 120.dp, height = 64.dp), "+1")
                     if (v.canFinish) SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 64.dp, bg = glass)
                 }
-                SlideToPause(onSlide, glass, Modifier.width(280.dp), height = 56.dp, text = if (competition) "SLIDE TO STOP" else "SLIDE TO PAUSE")
+                if (v.laps != null) StopButton(onSlide, Modifier.width(280.dp).height(64.dp))
+                else SlideToPause(onSlide, glass, Modifier.width(280.dp), height = 56.dp, text = if (competition) "SLIDE TO STOP" else "SLIDE TO PAUSE")
             }
         }
 
@@ -673,7 +681,8 @@ private fun TallLayout(
             SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.fillMaxWidth(), height = 64.dp, bg = chip)
             Spacer(Modifier.height(12.dp))
         }
-        SlideToPause(onPause, chip, Modifier.fillMaxWidth(), height = 60.dp, text = v.slideText)
+        if (v.laps != null) StopButton(onPause, Modifier.fillMaxWidth().height(84.dp))
+        else SlideToPause(onPause, chip, Modifier.fillMaxWidth(), height = 60.dp, text = v.slideText)
     }
 }
 
@@ -743,7 +752,8 @@ private fun WideLayout(
                     SecondaryButton(if (hasNext) "Next" else "Finish", onFinish, Modifier.width(120.dp), height = 48.dp, bg = chip)
                     Spacer(Modifier.width(12.dp))
                 }
-                SlideToPause(onPause, chip, Modifier.width(260.dp), height = 48.dp, text = v.slideText)
+                if (v.laps != null) StopButton(onPause, Modifier.width(260.dp).height(52.dp))
+                else SlideToPause(onPause, chip, Modifier.width(260.dp), height = 48.dp, text = v.slideText)
             }
         }
     }
@@ -764,6 +774,21 @@ private fun RoundButton(color: Color, onRound: () -> Unit, onUndo: () -> Unit, m
             },
         contentAlignment = Alignment.Center,
     ) { T(label, 24.sp, FontWeight.Bold, C.Bg, maxLines = 1) }
+}
+
+/** Stopwatch only: stops the clock the moment a finger lands, not when it lifts, so the time is as exact as it can be. */
+@Composable
+private fun StopButton(onStop: () -> Unit, modifier: Modifier) {
+    val action by androidx.compose.runtime.rememberUpdatedState(onStop)
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Box(
+        modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xFFFF5C5C))
+            .semantics { role = Role.Button; contentDescription = "Stop"; onClick { action(); true } }
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); action() })
+            },
+        contentAlignment = Alignment.Center,
+    ) { T("Stop", 24.sp, FontWeight.Bold, C.Bg, maxLines = 1) }
 }
 
 /** Drag the knob all the way right to pause. A short or accidental drag springs back. */
@@ -934,6 +959,55 @@ private fun LapList(rows: List<LapRow>) {
     }
 }
 
+/** The stopwatch, stopped: the time, every lap (including the one you stopped in), and straight into another go. */
+@Composable
+private fun StoppedScreen(v: View, onBack: () -> Unit, onRestart: () -> Unit, onResume: () -> Unit) {
+    @Composable
+    fun Info() {
+        T("FINISHED", 15.sp, FontWeight.SemiBold, C.Muted, spacing = 2.sp)
+        Spacer(Modifier.height(6.dp))
+        Digits(v.digits, fitSize(v.digits, 320.dp, 96f), C.Text)
+        if (v.laps != null && v.laps.size > 1) {
+            Spacer(Modifier.height(16.dp))
+            LapList(v.laps)
+        }
+    }
+
+    // Stop is hit in a hurry: ignore the buttons for a moment, so a second tap can't wipe the time.
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(500); armed = true }
+
+    @Composable
+    fun Buttons() {
+        PrimaryButton("Tap to start again", v.color, { if (armed) onRestart() }, height = 84.dp)
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton("Resume", { if (armed) onResume() }, Modifier.fillMaxWidth(), height = 52.dp)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
+        val wide = maxWidth > maxHeight
+        HideBarsWhen(wide)
+        if (wide) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.align(Alignment.Top)) { CircleButton(Icons.Back, "Back", onBack, bg = C.Card) }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { Info() }
+                Spacer(Modifier.width(24.dp))
+                Column(Modifier.width(280.dp)) { Buttons() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(20.dp)) {
+                CircleButton(Icons.Back, "Back", onBack, bg = C.Card)
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) { Info() }
+                Buttons()
+            }
+        }
+    }
+}
+
 @Composable
 private fun PausedScreen(
     v: View, elapsedMs: Long, onResume: () -> Unit, onEnd: () -> Unit,
@@ -949,11 +1023,6 @@ private fun PausedScreen(
         if (showWorkoutTime) {
             Spacer(Modifier.height(4.dp))
             T("Workout time ${fmtMs(elapsedMs)}", 14.sp, color = C.Faint)
-        }
-        // The stopped stopwatch is its own summary: every lap, including the one you stopped in.
-        if (v.laps != null && v.laps.size > 1) {
-            Spacer(Modifier.height(16.dp))
-            LapList(v.laps)
         }
     }
 
@@ -1002,10 +1071,10 @@ private fun resultOf(e: TimerEngine): Result {
             if (n > 0) Result("$n", if (n == 1) "round · ${fmt(b.capSec)}" else "rounds · ${fmt(b.capSec)}")
             else Result(fmtMs(e.blockDurationMs(0) ?: total), "AMRAP")
         }
-        is EmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}")
+        is EmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmtMin(b.everySec)}")
         is TabataBlock -> Result("${e.completedWork(0)}/${b.rounds * b.sets}", "rounds · ${fmtMs(total)}")
         is RestBlock -> Result(fmtMs(total), "")
-        is AltEmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmt(b.everySec)}")
+        is AltEmomBlock -> Result("${e.completedWork(0)}/${b.rounds}", "rounds · every ${fmtMin(b.everySec)}")
         is DeathByBlock -> {
             val n = e.completedWork(0)
             val what = b.movement.trim().ifEmpty { "reps" }
@@ -1038,8 +1107,8 @@ private fun repeatLines(e: TimerEngine): List<Pair<String, String>> {
                     else -> fmtMs(d)
                 }
             }
-            is EmomBlock -> "${fmt(b.everySec)} × ${b.rounds}" to "${e.completedWork(i)}/${b.rounds} rounds"
-            is AltEmomBlock -> "${fmt(b.everySec)} × ${b.rounds} · " + b.names.indices.joinToString("/") { ('A' + it).toString() } to
+            is EmomBlock -> "${fmtMin(b.everySec)} × ${b.rounds}" to "${e.completedWork(i)}/${b.rounds} rounds"
+            is AltEmomBlock -> "${fmtMin(b.everySec)} × ${b.rounds} · " + b.names.indices.joinToString("/") { ('A' + it).toString() } to
                 "${e.completedWork(i)}/${b.rounds} rounds"
             is DeathByBlock -> {
                 val n = e.completedWork(i)

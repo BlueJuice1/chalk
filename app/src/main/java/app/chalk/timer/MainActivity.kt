@@ -73,7 +73,8 @@ private fun App(store: Store, cues: Cues) {
 
     val home = { route = Route.Home }
     val film = remember { FilmState(context) }
-    val start = { mode: Mode -> { w: Workout -> store.saveLast(mode, w); route = Route.Run(w, mode, film.on) } }
+    var startNow by remember { mutableStateOf(false) } // …already going, rather than on its start screen
+    val start = { mode: Mode -> { w: Workout -> startNow = false; store.saveLast(mode, w); route = Route.Run(w, mode, film.on) } }
     var runId by remember { androidx.compose.runtime.mutableIntStateOf(0) } // goes up to start the same timer afresh
 
     BackHandler(enabled = route !is Route.Home && route !is Route.Run) { route = Route.Home }
@@ -101,7 +102,7 @@ private fun App(store: Store, cues: Cues) {
     when (val r = route) {
         Route.Home -> HomeScreen(
             onMode = { route = Route.Setup(it) },
-            onStopwatch = { route = Route.Run(Workout(listOf(StopwatchBlock), false), Mode.STOPWATCH, film.on) },
+            onStopwatch = { startNow = false; route = Route.Run(Workout(listOf(StopwatchBlock), false), Mode.STOPWATCH, film.on) },
             onSettings = { route = Route.Settings },
         )
         is Route.Setup -> androidx.compose.runtime.key(r) { when (r.mode) {
@@ -124,7 +125,8 @@ private fun App(store: Store, cues: Cues) {
             // Stopwatch has no setup screen: back from it goes home.
             onExit = { route = if (r.from == Mode.STOPWATCH) Route.Home else Route.Setup(r.from, r.workout) },
             onCancelled = { film.on = r.video }, // the film choice is still wanted too
-            onAgain = { runId++; route = r.copy(video = film.on) },
+            onAgain = { now -> startNow = now; runId++; route = r.copy(video = film.on) },
+            startNow = startNow,
             video = r.video,
             onFilmingStarted = { film.on = null }, // filming is per workout: off again for the next one
           ) }
